@@ -110,6 +110,7 @@ The tool writes part PDFs, an editable project and a source-hashed report. Run f
 | System selection and count suggestions | `bash tools/test_system_selection.sh`; `bash tools/test_system_bar_count.sh`; `bash tools/test_system_bar_request.sh`; `bash tools/test_system_bar_ui.sh` |
 | Crop editing and preview performance | `bash tools/test_preview_crop.sh`; `bash tools/test_preview_crop_ui.sh`; `bash tools/test_preview_performance.sh` |
 | Shared layout and PDF geometry | `bash tools/test_shared_layout.sh`; `bash tools/test_layout_export.sh`; `bash tools/test_scale_exports.sh` |
+| Combined parts, system matching and PDF output | `bash tools/test_combined_parts.sh` and `bash tools/test_combined_parts_ui.sh` in a graphical macOS session |
 | Rest recognition and retained context | `bash tools/test_rest_detection.sh`; `bash tools/test_rest_auto_flow.sh`; `bash tools/test_rest_context.sh` |
 | Shared source directions | `bash tools/test_shared_direction_app.sh`; `bash tools/test_shared_ending_app.sh`; `bash tools/test_heading_overrides.sh` |
 

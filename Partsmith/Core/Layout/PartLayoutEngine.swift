@@ -51,6 +51,8 @@ struct BandPlacement {
     var generatedRest: BandGeneratedRest? = nil
     /// Ordinary music numbers sit outside the source crop, never over its ink.
     var barNumberRect: CGRect? = nil
+    var instrumentLabel: String? = nil
+    var instrumentLabelRect: CGRect? = nil
 
     var restBarCount: Int? { generatedRest?.barCount ?? restReplacement?.barCount }
 }
@@ -149,12 +151,21 @@ enum PartLayoutEngine {
     /// Source-point height shared with the generated-rest renderer. Scaling the
     /// strip uses the same page-width factor as its surrounding music.
     static let restStripHeight: Double = 48
+    static let instrumentFont = NSFont.systemFont(ofSize: 9, weight: .medium)
+    private static let instrumentLineHeight = 12.0
+
+    private struct PreparedSystem {
+        let members: Range<Int>
+        let height: Double
+        let pageBreakBefore: Bool
+    }
     private struct PreparedBand {
         var band: BandModel
         var pageBounds: CGRect
         var sourceRect: CGRect
         var label: String
         var labelHeight: Double
+        var hasOutsideBarNumber: Bool
         var barNumberHeight: Double
         var scale: Double
         var originalSourceRect: CGRect
@@ -194,9 +205,6 @@ enum PartLayoutEngine {
         var markingGap: Double { aboveMarkingGap + belowMarkingGap }
         var height: Double { labelHeight + barNumberHeight + (renderedSourceHeight + markingSourceHeight) * scale + markingGap }
         var barNumberWidth: Double { Double(String(band.displayedBarNumber ?? 0).count) * 7 + 2 }
-        var hasOutsideBarNumber: Bool {
-            band.displayedBarNumber != nil && band.generatedRest == nil && restReplacement == nil
-        }
     }
 
     /// One horizontal source frame keeps aligned staves aligned even when a
@@ -212,9 +220,9 @@ enum PartLayoutEngine {
 
     /// Minimize pages first, then uneven fill and solitary systems. A requested
     /// musical break is a hard boundary; source-page boundaries have no effect.
-    private static func paginate(_ bands: [PreparedBand], firstCapacity: Double,
+    private static func paginate(_ systems: [PreparedSystem], firstCapacity: Double,
                                  continuationCapacity: Double, gap: Double, balanced: Bool) -> [Range<Int>] {
-        let count = bands.count
+        let count = systems.count
         guard count > 0 else { return [] }
         var pageCounts = Array(repeating: Int.max, count: count + 1)
         var costs = Array(repeating: Double.infinity, count: count + 1)
@@ -225,8 +233,8 @@ enum PartLayoutEngine {
             let capacity = start == 0 ? firstCapacity : continuationCapacity
             var used = 0.0
             for end in start..<count {
-                if end > start && bands[end].band.pageBreakBefore { break }
-                used += bands[end].height + (end > start ? gap : 0)
+                if end > start && systems[end].pageBreakBefore { break }
+                used += systems[end].height + (end > start ? gap : 0)
                 if used > capacity + 0.000001 && end > start { break }
                 let occupied = min(used, capacity)
                 let pages = 1 + pageCounts[end + 1]
@@ -244,10 +252,73 @@ enum PartLayoutEngine {
         var ranges: [Range<Int>] = []
         var start = 0
         while start < count {
-            ranges.append(start..<next[start])
+            ranges.append(systems[start].members.lowerBound..<systems[next[start] - 1].members.upperBound)
             start = next[start]
         }
         return ranges
+    }
+
+    /// Fragments copied to multiple players need only appear once on the same
+    /// system. Keep the uppermost copy above and the lowermost copy below.
+    private static func sharedDirections(_ system: [BandModel]) -> [BandModel] {
+        var rows = system
+        var labels = Set<String>()
+        for i in rows.indices {
+            if !labels.insert(rows[i].editorialLabel).inserted { rows[i].editorialLabel = "" }
+            rows[i].sourceMarkings.removeAll { marking in
+                guard marking.isValid(in: system[i]) else { return false }
+                let others = marking.isBelow == true ? (i + 1)..<system.count : 0..<i
+                if others.contains(where: { system[$0].sourceMarkings.contains(marking) }) { return true }
+                // Do not hide a copy on the strength of an excluded, masked,
+                // generated or compressed strip which may no longer show it.
+                return system.contains { other in
+                    other.generatedRest == nil && other.restReplacement == nil && other.exclusions.isEmpty
+                      && other.topFraction <= marking.topFraction && other.bottomFraction >= marking.bottomFraction
+                      && other.leftFraction <= marking.leftFraction && other.rightFraction <= marking.rightFraction
+                }
+            }
+        }
+        return rows
+    }
+
+    /// Keep the whole ensemble on one page. When a system is too tall, shrink
+    /// all its source images together so barlines are still aligned.
+    private static func prepareSystems(_ bands: inout [PreparedBand], counts: [Int], staffGap: Double,
+                                       firstCapacity: Double, continuationCapacity: Double) throws -> [PreparedSystem] {
+        var systems: [PreparedSystem] = []
+        var start = 0
+        for count in counts {
+            let range = start..<(start + count)
+            let capacity = start == 0 ? firstCapacity : continuationCapacity
+            let fixed = bands[range].reduce(staffGap * Double(count - 1)) {
+                $0 + $1.labelHeight + $1.barNumberHeight + $1.markingGap
+            }
+            guard fixed < capacity else { throw PartLayoutError.editorialLabelDoesNotFit(bands[start].band.pageIndex) }
+            // The source scales, but the printed instrument names do not.
+            // Every row needs at least one line even for a very short crop.
+            guard fixed + Double(count) * instrumentLineHeight <= capacity else {
+                throw PartLayoutError.invalidLayoutSettings
+            }
+            let sizes = bands[range].map { ($0.renderedSourceHeight * $0.scale, $0.markingSourceHeight * $0.scale) }
+            func height(at factor: Double) -> Double {
+                sizes.reduce(fixed) { $0 + max(instrumentLineHeight, $1.0 * factor) + $1.1 * factor }
+            }
+            var factor = 1.0
+            if height(at: factor) > capacity {
+                var lower = 0.0
+                for _ in 0..<36 {
+                    let trial = (lower + factor) / 2
+                    if height(at: trial) <= capacity { lower = trial } else { factor = trial }
+                }
+                guard lower > 0 else { throw PartLayoutError.invalidLayoutSettings }
+                factor = lower
+                for i in range { bands[i].scale *= factor }
+            }
+            systems.append(PreparedSystem(members: range, height: height(at: factor),
+                pageBreakBefore: bands[range].contains { $0.band.pageBreakBefore }))
+            start += count
+        }
+        return systems
     }
 
     private static func restStartNumbersAgree(_ start: Int?, count: Int, next: Int?) -> Bool {
@@ -276,12 +347,26 @@ enum PartLayoutEngine {
         partID: UUID,
         horizontalContentBoundsProvider: ((BandModel, CGRect) -> CGRect?)? = nil
     ) throws -> PartRenderPlan {
-        guard var part = project.parts.first(where: { $0.id == partID }) else {
+        let combination = project.combinedParts.first { $0.id == partID }
+        guard var part = combination?.output ?? project.parts.first(where: { $0.id == partID }) else {
             throw PartLayoutError.missingPart
         }
         part.layoutSettings = part.layoutSettings.resolved(in: project.projectSettings)
 
-        let sourceBands = project.sortedBands(for: partID)
+        let sourceBands: [BandModel]
+        var memberCounts: [Int] = []
+        var instrumentNames: [UUID: String] = [:]
+        if let combination {
+            part.layoutSettings.useConsistentScale = true
+            let systems = try project.combinedSystems(memberIDs: combination.memberIDs)
+            memberCounts = systems.map(\.count)
+            sourceBands = systems.flatMap(sharedDirections)
+            for member in project.parts where combination.memberIDs.contains(member.id) {
+                instrumentNames[member.id] = member.name
+            }
+        } else {
+            sourceBands = project.sortedBands(for: partID)
+        }
         let includedBands = sourceBands.filter { !$0.excluded }
         var lastSystemByPage: [Int: Int] = [:]
         for band in project.bands {
@@ -305,17 +390,28 @@ enum PartLayoutEngine {
         else {
             throw PartLayoutError.invalidLayoutSettings
         }
-        let contentRect = CGRect(
+        let pageContent = CGRect(
             x: margins.leading,
             y: margins.bottom,
             width: pageSize.width - margins.leading - margins.trailing,
             height: pageSize.height - margins.top - margins.bottom
         )
+        let labelWidth = instrumentNames.values.map {
+            ceil(($0 as NSString).size(withAttributes: [.font: instrumentFont]).width) + 2
+        }.max() ?? 0
+        // In combined parts, align every bar number to the left of the names,
+        // including on generated rests that would otherwise draw a large badge.
+        let numberWidth = combination == nil ? 0 : includedBands.compactMap(\.displayedBarNumber)
+            .map { Double(String($0).count) * 7 + 2 }.max() ?? 0
+        let nameInset = numberWidth == 0 ? 0 : max(0, numberWidth + 4 - pageContent.minX)
+        let gutter = combination == nil ? 0 : nameInset + min(labelWidth, pageContent.width * 0.17) + 8
+        let contentRect = pageContent.divided(atDistance: gutter, from: .minXEdge).remainder
+        guard contentRect.width > 0 else { throw PartLayoutError.invalidLayoutSettings }
         let partScale = max(0.6, min(part.layoutSettings.scale, 1.4))
         let interSystemGap = max(4, part.layoutSettings.interSystemGap)
         let nameHeight = project.projectSettings.showPartNameInHeader ? 24.0 : 0.0
         let partNameRect = nameHeight > 0 ? CGRect(
-            x: contentRect.minX, y: contentRect.maxY - 18, width: contentRect.width, height: 18
+            x: pageContent.minX, y: pageContent.maxY - 18, width: pageContent.width, height: 18
         ) : nil
         let pageMusicTop = contentRect.maxY - nameHeight
         guard pageMusicTop > contentRect.minY else {
@@ -324,7 +420,7 @@ enum PartLayoutEngine {
         let headerPlacement = try sourceHeaderPlacement(
             project: project,
             pageBoundsProvider: pageBoundsProvider,
-            contentRect: contentRect,
+            contentRect: pageContent,
             top: pageMusicTop
         )
         let headerBlockHeight: Double
@@ -339,7 +435,7 @@ enum PartLayoutEngine {
             throw PartLayoutError.invalidLayoutSettings
         }
         let titleBlockRect = project.projectSettings.showTitleBlock && headerPlacement == nil ? CGRect(
-            x: contentRect.minX, y: pageMusicTop - 60, width: contentRect.width, height: 60
+            x: pageContent.minX, y: pageMusicTop - 60, width: pageContent.width, height: 60
         ) : nil
 
         var prepared: [PreparedBand] = []
@@ -369,11 +465,12 @@ enum PartLayoutEngine {
             }
             let label = band.editorialLabel.trimmingCharacters(in: .whitespacesAndNewlines)
             let labelHeight = label.isEmpty ? 0 : BandEditorialLabelStyle.height(for: label, width: contentRect.width)
-            let hasMusicNumber = band.displayedBarNumber != nil && band.generatedRest == nil && band.restReplacement == nil
+            let hasMusicNumber = band.displayedBarNumber != nil &&
+                (combination != nil || (band.generatedRest == nil && band.restReplacement == nil))
             let numberWidth = Double(String(band.displayedBarNumber ?? 0).count) * 7 + 2
             // Prefer the page margin. With narrow margins, reserve a separate
             // row so numbers cannot cover clefs, notes or copied directions.
-            let numberHeight = hasMusicNumber && contentRect.minX < numberWidth + 4 ? 16.0 : 0
+            let numberHeight = combination == nil && hasMusicNumber && pageContent.minX < numberWidth + 4 ? 16.0 : 0
             let capacity = pageMusicTop - contentRect.minY - (prepared.isEmpty ? headerBlockHeight : 0)
             guard labelHeight.isFinite, labelHeight + numberHeight < capacity else {
                 throw PartLayoutError.editorialLabelDoesNotFit(band.pageIndex)
@@ -422,7 +519,8 @@ enum PartLayoutEngine {
                     width: min(sourceRect.maxX, right) - max(sourceRect.minX, left), height: sourceRect.height)
             }
             prepared.append(PreparedBand(band: band, pageBounds: bounds, sourceRect: renderedSourceRect,
-                                         label: label, labelHeight: labelHeight, barNumberHeight: numberHeight, scale: 1,
+                                         label: label, labelHeight: labelHeight, hasOutsideBarNumber: hasMusicNumber,
+                                         barNumberHeight: numberHeight, scale: 1,
                                          originalSourceRect: sourceRect, markingRects: markingRects,
                                          belowMarkingIndices: belowMarkingIndices,
                                          sourceBandIDs: [band.id], lastSourceOrder: sourceOrder,
@@ -434,7 +532,7 @@ enum PartLayoutEngine {
         for item in prepared {
             let currentCount = item.band.generatedRest?.barCount ?? item.restReplacement?.barCount
             let joinsPrevious = item.band.generatedRest?.joinsWithPrevious ?? item.restReplacement?.joinWithPrevious ?? false
-            if let currentCount, joinsPrevious,
+            if combination == nil, let currentCount, joinsPrevious,
                let previous = joined.last,
                let previousCount = previous.band.generatedRest?.barCount ?? previous.restReplacement?.barCount,
                // A new printed prefix can contain a changed clef, key, meter
@@ -490,7 +588,7 @@ enum PartLayoutEngine {
                 ? contentRect.midX + (item.sourceRect.minX - item.pageBounds.minX
                     - retainedHorizontalFrame.midX) * prepared[index].scale
                 : contentRect.midX - item.sourceRect.width * prepared[index].scale / 2
-            if item.hasOutsideBarNumber,
+            if combination == nil, item.hasOutsideBarNumber,
                item.renderedSourceHeight * prepared[index].scale < 12 || scaledLeft < contentRect.minX - 0.000001 {
                 // Keep numbers clear of both short crops and music deliberately
                 // enlarged into the margin where a number would otherwise sit.
@@ -508,9 +606,20 @@ enum PartLayoutEngine {
             maximumSafeScale: safeScales.min() ?? partScale)
         let firstCapacity = pageMusicTop - headerBlockHeight - contentRect.minY
         let continuationCapacity = pageMusicTop - contentRect.minY
-        let actualGap = interSystemGap
-        let ranges = paginate(prepared, firstCapacity: firstCapacity, continuationCapacity: continuationCapacity,
-                              gap: actualGap, balanced: part.layoutSettings.balancePages)
+        let staffGap = min(4, interSystemGap / 2)
+        let systems: [PreparedSystem]
+        if combination != nil {
+            systems = try prepareSystems(&prepared, counts: memberCounts, staffGap: staffGap,
+                                         firstCapacity: firstCapacity, continuationCapacity: continuationCapacity)
+        } else {
+            systems = prepared.indices.map {
+                PreparedSystem(members: $0..<($0 + 1), height: prepared[$0].height,
+                               pageBreakBefore: prepared[$0].band.pageBreakBefore)
+            }
+        }
+        let systemEnds = Set(systems.map(\.members.upperBound))
+        let ranges = paginate(systems, firstCapacity: firstCapacity, continuationCapacity: continuationCapacity,
+                              gap: interSystemGap, balanced: part.layoutSettings.balancePages)
         var pages: [PartRenderPage] = []
         for (pageIndex, range) in ranges.enumerated() {
             var cursorTop = pageMusicTop - (pageIndex == 0 ? headerBlockHeight : 0)
@@ -524,19 +633,26 @@ enum PartLayoutEngine {
                 let markingsTop = cursorTop - item.labelHeight - item.barNumberHeight
                 // Only an individually oversized crop is fitted to one page. Page balancing
                 // itself never reduces music scale or removes any source notation.
-                let renderScale = min(item.scale, (markingsTop - contentRect.minY - item.markingGap) /
+                let renderScale = combination != nil ? item.scale : min(item.scale, (markingsTop - contentRect.minY - item.markingGap) /
                                       (item.renderedSourceHeight + item.markingSourceHeight))
-                let bandTop = markingsTop - item.aboveMarkingHeight * renderScale - item.aboveMarkingGap
+                let inset = combination == nil ? 0 : max(0, (instrumentLineHeight - item.renderedSourceHeight * renderScale) / 2)
+                let bandTop = markingsTop - item.aboveMarkingHeight * renderScale - item.aboveMarkingGap - inset
                 // Newly drawn rest lines can shorten to the available width
                 // without constraining the size of surrounding source notation.
                 let targetWidth = item.hasFlexibleRestWidth ? min(contentRect.width, item.sourceRect.width * renderScale)
                     : item.sourceRect.width * renderScale
-                let destinationX: Double
+                var destinationX: Double
                 if part.layoutSettings.useConsistentScale && !item.hasFlexibleRestWidth {
                     destinationX = contentRect.midX + (item.sourceRect.minX - item.pageBounds.minX
                         - retainedHorizontalFrame.midX) * renderScale
                 } else {
                     destinationX = contentRect.minX + (contentRect.width - targetWidth) / 2
+                }
+                if combination != nil && !item.hasFlexibleRestWidth {
+                    // Enlargement can overrun the right edge but must never
+                    // print music on top of the instrument names.
+                    let overflow = Double(retainedHorizontalFrame.width) * renderScale - Double(contentRect.width)
+                    destinationX += max(0, overflow / 2)
                 }
                 let destinationRect = CGRect(x: destinationX,
                     y: bandTop - item.renderedSourceHeight * renderScale,
@@ -548,6 +664,8 @@ enum PartLayoutEngine {
                                   y: destinationRect.minY + (rect.minY - item.sourceRect.minY) * renderScale,
                                   width: rect.width * renderScale, height: rect.height * renderScale)
                 }
+                let nameY = destinationRect.midY - instrumentLineHeight / 2
+                let numberY = combination != nil ? nameY : max(contentRect.minY, destinationRect.maxY - 12)
                 placements.append(BandPlacement(bandID: band.id, sourcePageIndex: band.pageIndex,
                     sourceRect: item.sourceRect, destinationRect: destinationRect, exclusionRects: exclusionRects,
                     editorialLabel: item.label, editorialLabelRect: labelRect,
@@ -555,17 +673,21 @@ enum PartLayoutEngine {
                         SourceMarkingPlacement(sourceRect: rect, destinationRect: CGRect(
                             x: destinationRect.minX + (rect.minX - item.sourceRect.minX) * renderScale,
                             y: (item.belowMarkingIndices.contains(index)
-                                ? destinationRect.minY - item.belowMarkingGap : markingsTop) - rect.height * renderScale,
+                                ? destinationRect.minY - inset - item.belowMarkingGap : markingsTop) - rect.height * renderScale,
                             width: rect.width * renderScale, height: rect.height * renderScale),
                             isBelow: item.belowMarkingIndices.contains(index))
                     }, sourceBandIDs: item.sourceBandIDs, restReplacement: item.restReplacement,
                     restSourcePlacement: restSourcePlacement(for: item, destination: destinationRect, scale: renderScale),
                     generatedRest: band.generatedRest,
                     barNumberRect: item.hasOutsideBarNumber ? CGRect(
-                        x: item.barNumberHeight > 0 ? contentRect.minX : contentRect.minX - item.barNumberWidth - 4,
-                        y: item.barNumberHeight > 0 ? cursorTop - item.labelHeight - 12 : max(contentRect.minY, destinationRect.maxY - 12),
-                        width: item.barNumberWidth, height: 12) : nil))
-                cursorTop = destinationRect.minY - item.belowMarkingGap - item.belowMarkingHeight * renderScale - actualGap
+                        x: item.barNumberHeight > 0 ? contentRect.minX : pageContent.minX + nameInset - item.barNumberWidth - 4,
+                        y: item.barNumberHeight > 0 ? cursorTop - item.labelHeight - 12 : numberY,
+                        width: item.barNumberWidth, height: 12) : nil,
+                    instrumentLabel: instrumentNames[band.partID],
+                    instrumentLabelRect: combination == nil ? nil : CGRect(x: pageContent.minX + nameInset,
+                        y: nameY, width: gutter - nameInset - 8, height: instrumentLineHeight)))
+                let gap = systemEnds.contains(index + 1) ? interSystemGap : staffGap
+                cursorTop = destinationRect.minY - inset - item.belowMarkingGap - item.belowMarkingHeight * renderScale - gap
             }
             pages.append(PartRenderPage(index: pageIndex,
                 drawsTitle: pageIndex == 0 && project.projectSettings.showTitleBlock, placements: placements))

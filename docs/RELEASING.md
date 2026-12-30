@@ -10,4 +10,4 @@ Releases distribute an already reviewed universal Mac archive. GitHub Actions ve
 
 The workflow uses the repository's `GITHUB_TOKEN` with release-writing permission; no personal token is needed. A failed draft can be retried using **Run workflow** with the same tag selected. Published assets are not overwritten: use a new version for a correction.
 
-The source check covers every Swift file and the project, scheme and Info.plist. Local Xcode user state and Finder metadata in historical build receipts are not required in a GitHub checkout. Use the release tag/archive name to identify alpha builds while the internal bundle version remains 0.1/build 1.
+The source check covers every Swift file and the project, scheme and Info.plist. Local Xcode user state and Finder metadata in historical build receipts are not required in a GitHub checkout. Alpha 7 uses version 0.1.0, build 7. Increment the build number for future releases so testers can identify their copy in **About Partsmith**. Earlier alphas shared version 0.1, build 1.

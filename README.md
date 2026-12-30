@@ -6,7 +6,7 @@ The app preserves the original engraving or scanned notation. Staff detection, p
 
 ## Download
 
-**[Download Partsmith v0.1.0-alpha.6 for macOS](https://github.com/wmppaul/partsmith/releases/download/v0.1.0-alpha.6/Partsmith-v0.1.0-alpha.6-macos.zip)** · [Release notes](https://github.com/wmppaul/partsmith/releases/tag/v0.1.0-alpha.6)
+**[Download Partsmith v0.1.0-alpha.7 for macOS](https://github.com/wmppaul/partsmith/releases/download/v0.1.0-alpha.7/Partsmith-v0.1.0-alpha.7-macos.zip)** · [Release notes](https://github.com/wmppaul/partsmith/releases/tag/v0.1.0-alpha.7)
 
 Requires **macOS 14 or later**; supports Apple Silicon and Intel. Unzip the download and open `Partsmith.app`. This alpha is ad hoc signed, not notarized. If macOS blocks it, open **System Settings → Privacy & Security → Open Anyway** after trying to launch it.
 
@@ -22,6 +22,10 @@ The [in-repository preview ZIP](artifacts/macos/Partsmith-extraction-preview-mac
 2. Choose the music pages, **Deskew & Align Pages** if needed, then select instrument names on the score. For an unnamed staff, drag a blank box beside it and type a name.
 3. Check instrument order and staff counts, run **Auto**, then **Add Parts** when assignments are valid.
 4. Refine each part in **Preview**, tune the shared layout, save the editable project and **Export All**.
+
+**New in Alpha 7**  Choose [**Combine Parts…**](docs/advanced-workflows.md#combine-instruments-in-one-part) below the instrument list to add a rehearsal part such as Voice + Bass. Check the instruments you want together and choose **Create Combined Part**. Repeat for Violin + Bass or another combination. **Export All** includes each combination alongside the individual PDFs.
+
+[Try the Ave verum corpus demo](https://raw.githubusercontent.com/wmppaul/partsmith/v0.1.0-alpha.7/docs/Partsmith-Ave-Combined-Demo.zip). Unzip and open `Ave.partsmithproject` from Alpha 7. Select either entry under **Combined Parts** to see the two examples.
 
 For changing instrumentation, omitted-system rests, crop cleanup and other harder cases, use [Advanced workflows](docs/advanced-workflows.md). See the [Brahms quartet recheck](docs/brahms-quartet-review.md) for current Auto results and assisted corrections.
 

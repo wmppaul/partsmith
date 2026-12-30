@@ -1,6 +1,6 @@
 # Partsmith macOS builds
 
-[Download Partsmith v0.1.0-alpha.6](https://github.com/wmppaul/partsmith/releases/tag/v0.1.0-alpha.6) for the Mac ZIP, checksum and release notes. The repository's [Partsmith-extraction-preview-macos.zip](Partsmith-extraction-preview-macos.zip) contains the same reviewed app. Unzip and open `Partsmith.app`.
+[Download Partsmith v0.1.0-alpha.7](https://github.com/wmppaul/partsmith/releases/tag/v0.1.0-alpha.7) for the Mac ZIP, checksum and release notes. The repository's [Partsmith-extraction-preview-macos.zip](Partsmith-extraction-preview-macos.zip) contains the same reviewed app. Unzip and open `Partsmith.app`. **About Partsmith** shows version 0.1.0, build 7.
 
 Requires macOS 14 or later, on Apple Silicon or Intel. The app is ad hoc signed and not notarized. If macOS blocks opening it, attempt to launch it and then use **System Settings → Privacy & Security → Open Anyway**.
 
@@ -14,9 +14,12 @@ In **Preview**, click a system and drag its top or bottom handle to trim the cro
 
 Eligible full-bar rest strips can be counted and compressed locally, including piano grand staffs when both hands are silent. Consecutive confirmed rests join by default; a compressed opening with an ordinary ending can extend through following inserted rests while retaining its clefs, signatures and opening directions. Original crops are retained for restoration. Confirmed omitted instruments use editable inserted rests tied to their source system. Detection and layout reuse assist review; they do not establish every instrument identity, rest duration or shared musical marking.
 
+Choose [**Combine Parts…**](../../docs/advanced-workflows.md#combine-instruments-in-one-part) to make additional PDFs with two or more instruments together. Edit crops on the original instruments. Use **Export All** to include both individual and combined parts.
+
 ## Review and build provenance
 
-- [Current name-entry release review](../../Tests/quality_control/manual-name-release-2026-10-05/README.md)
+- [Combined parts release review](../../Tests/quality_control/combined-parts-release-2026-12-30/README.md)
+- [Name-entry release review](../../Tests/quality_control/manual-name-release-2026-10-05/README.md)
 - [Rest compression release review](../../Tests/quality_control/mozart-rest-release-2026-10-04/README.md)
 - [Assignment release review](../../Tests/quality_control/system-assignment-release-2026-10-04/README.md)
 - [Shared layout release review](../../Tests/quality_control/shared-layout-release-2026-10-04/README.md)

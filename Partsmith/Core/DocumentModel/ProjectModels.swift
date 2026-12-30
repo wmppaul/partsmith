@@ -11,6 +11,7 @@ struct ProjectData: Codable, Equatable {
     var pageCount: Int
     var projectSettings: ProjectSettings
     var parts: [PartModel]
+    var combinedParts: [CombinedPart] = []
     var bands: [BandModel]
     var pageRectifications: [PageRectification]
 
@@ -36,6 +37,7 @@ struct ProjectData: Codable, Equatable {
         case pageCount
         case projectSettings
         case parts
+        case combinedParts
         case bands
         case pageRectifications
     }
@@ -74,6 +76,7 @@ struct ProjectData: Codable, Equatable {
         pageCount = try container.decodeIfPresent(Int.self, forKey: .pageCount) ?? 0
         projectSettings = try container.decodeIfPresent(ProjectSettings.self, forKey: .projectSettings) ?? .default
         parts = try container.decodeIfPresent([PartModel].self, forKey: .parts) ?? []
+        combinedParts = try container.decodeIfPresent([CombinedPart].self, forKey: .combinedParts) ?? []
         bands = try container.decodeIfPresent([BandModel].self, forKey: .bands) ?? []
         pageRectifications = try container.decodeIfPresent([PageRectification].self, forKey: .pageRectifications) ?? []
         migrateLegacyPartLayouts()
@@ -124,6 +127,9 @@ struct ProjectData: Codable, Equatable {
         try container.encode(pageCount, forKey: .pageCount)
         try container.encode(projectSettings, forKey: .projectSettings)
         try container.encode(parts, forKey: .parts)
+        if !combinedParts.isEmpty {
+            try container.encode(combinedParts, forKey: .combinedParts)
+        }
         try container.encode(bands, forKey: .bands)
         try container.encode(pageRectifications, forKey: .pageRectifications)
     }
@@ -378,6 +384,14 @@ struct PartModel: Codable, Identifiable, Equatable {
     var nsColor: NSColor {
         color.nsColor
     }
+}
+
+/// An output has its own title and layout. Its music always comes from the
+/// original instrument bands, so it never appears in staff assignment lists.
+struct CombinedPart: Codable, Identifiable, Equatable {
+    var output: PartModel
+    var memberIDs: [UUID]
+    var id: UUID { output.id }
 }
 
 struct PartSideMargins: Codable, Equatable {
@@ -937,6 +951,68 @@ enum ZoomMode: String, CaseIterable, Identifiable {
 }
 
 extension ProjectData {
+    var exportableParts: [PartModel] {
+        let included = Set(bands.lazy.filter { !$0.excluded }.map(\.partID))
+        return parts.filter { included.contains($0.id) }
+            + combinedParts.filter { !included.isDisjoint(with: $0.memberIDs) }.map(\.output)
+    }
+
+    func combinationIssue(memberIDs: [UUID]) -> String? {
+        do {
+            _ = try combinedSystems(memberIDs: memberIDs)
+            return nil
+        } catch { return error.localizedDescription }
+    }
+
+    private struct CombinationError: LocalizedError {
+        var errorDescription: String?
+        init(_ message: String) { errorDescription = message }
+    }
+
+    /// Preserve score order within each member, then transpose into systems.
+    /// Exclusions leave slots in place until matching is complete. In particular,
+    /// a generated rest's rectangle describes other players, not its own staff.
+    func combinedSystems(memberIDs: [UUID]) throws -> [[BandModel]] {
+        let selected = Set(memberIDs)
+        guard selected.count >= 2, selected.count == memberIDs.count,
+              selected.isSubset(of: parts.map(\.id)) else {
+            throw CombinationError("Choose at least two different instruments from this score.")
+        }
+        let selectedBands = bands.filter { selected.contains($0.partID) }
+        let byPage = Dictionary(grouping: selectedBands, by: \.pageIndex)
+        let included = Set(selectedBands.lazy.filter { !$0.excluded }.map(\.partID))
+        if let empty = parts.first(where: { selected.contains($0.id) && !included.contains($0.id) }) {
+            throw CombinationError("Add or include music for \(empty.name) before combining it.")
+        }
+        var systems: [[BandModel]] = []
+        func systemIndex(_ band: BandModel) -> Int? {
+            band.sourceSystemIndex ?? band.generatedRest?.sourceSystemIndex
+        }
+        for (page, rows) in byPage.sorted(by: { $0.key < $1.key }) {
+            let indexed = rows.allSatisfy { systemIndex($0) != nil }
+            let byMember = Dictionary(grouping: rows, by: \.partID)
+            var groups: [Int: [BandModel]] = [:]
+            for id in memberIDs {
+                let member = byMember[id] ?? []
+                let name = parts.first { $0.id == id }?.name ?? "this instrument"
+                if !indexed && member.count != (byMember[memberIDs[0]]?.count ?? 0) {
+                    throw CombinationError("The parts have different band counts on page \(page + 1). Check \(name) and the other parts in Source. Keep one band per system, excluding any you want to hide.")
+                }
+                var seen = Set<Int>()
+                for (ordinal, band) in member.sorted(by: Self.bandAppearsEarlierInScore).enumerated() {
+                    let index = systemIndex(band) ?? ordinal
+                    guard index >= 0, seen.insert(index).inserted, indexed || index == ordinal,
+                          band.generatedRest.map({ $0.sourceSystemIndex == index }) ?? true else {
+                        throw CombinationError("Check the system order for \(name) on page \(page + 1). Each instrument needs one band per system.")
+                    }
+                    if !band.excluded { groups[index, default: []].append(band) }
+                }
+            }
+            systems.append(contentsOf: groups.keys.sorted().compactMap { groups[$0] })
+        }
+        return systems
+    }
+
     func sortedBands(for partID: UUID) -> [BandModel] {
         bands
             .filter { $0.partID == partID }

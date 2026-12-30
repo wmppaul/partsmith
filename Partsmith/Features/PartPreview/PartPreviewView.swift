@@ -4,6 +4,7 @@ import SwiftUI
 struct PartPreviewView: View {
     @ObservedObject var document: PartsmithDocument
     var onExportRequested: () -> Void
+    var onEditCombination: (CombinedPart) -> Void
     @StateObject private var renderer = PartPreviewRenderer()
 
     private var snapshot: PartPreviewSnapshot? {
@@ -17,12 +18,23 @@ struct PartPreviewView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("Previewing \(selectedPart.name)").font(.headline)
-                            Text("Click a system, then drag its top or bottom edge to crop. Changes also appear in the score and exported PDF.")
-                                .font(.subheadline).foregroundStyle(.secondary)
-                            RestAutoStatusView(document: document)
+                            Text("Previewing \(selectedPart.name)").font(.headline).lineLimit(2)
+                            if document.selectedCombination != nil {
+                                Text("To adjust a crop, select the individual instrument in the sidebar. Changes also appear here.")
+                                    .font(.subheadline).foregroundStyle(.secondary)
+                            } else {
+                                Text("Click a system, then drag its top or bottom edge to crop. Changes also appear in the score and exported PDF.")
+                                    .font(.subheadline).foregroundStyle(.secondary)
+                                RestAutoStatusView(document: document)
+                            }
                         }
                         Spacer()
+                        if let group = document.selectedCombination {
+                            Button("Edit Combined Part…", systemImage: "pencil") {
+                                onEditCombination(group)
+                            }
+                            .disabled(document.isPickingInstrumentNames)
+                        }
                         Button("Export PDF", systemImage: "square.and.arrow.up", action: onExportRequested)
                             .disabled(renderer.isRendering || renderer.pdfDocument == nil || renderer.errorMessage != nil)
                     }
@@ -40,16 +52,17 @@ struct PartPreviewView: View {
                             PDFPreviewRepresentable(pdfDocument: pdf, plan: renderer.renderPlan,
                                 project: renderer.renderedSnapshot?.project,
                                 selectedBandID: document.selectedBandID,
-                                canEdit: !renderer.isRendering && renderer.renderedSnapshot == snapshot,
+                                canEdit: document.selectedCombination == nil && !renderer.isRendering && renderer.renderedSnapshot == snapshot,
                                 sourceBounds: { document.pdfDocument?.page(at: $0)?.bounds(for: .mediaBox) },
                                 onSelect: { id in
+                                    guard document.selectedCombination == nil else { return }
                                     if let id, let band = document.band(withID: id), document.currentPageIndex != band.pageIndex {
                                         document.setCurrentPage(band.pageIndex)
                                     }
                                     document.selectBand(id)
                                 },
                                 onCrop: { original, edges in
-                                    guard renderer.renderedSnapshot == snapshot,
+                                    guard document.selectedCombination == nil, renderer.renderedSnapshot == snapshot,
                                           document.band(withID: original.id) == original else { return }
                                     document.updateBand(original.id, topFraction: edges.topFraction,
                                         bottomFraction: edges.bottomFraction)

@@ -39,8 +39,14 @@ struct DocumentRootView: View {
 
     @State private var presentedError: PresentedError?
     @State private var showingAddPartSheet = false
+    @State private var combinationEditor: CombinationEditor?
     @State private var showingStaffDetectionSheet = false
     @StateObject private var scoreExtractionWindow = ScoreExtractionWindowController()
+
+    private struct CombinationEditor: Identifiable {
+        let id = UUID()
+        let original: CombinedPart?
+    }
 
     var body: some View {
         NavigationSplitView {
@@ -50,7 +56,8 @@ struct DocumentRootView: View {
                     document.setHeaderSelectionEditing(false)
                     document.setPageRectificationEditing(false)
                     showingAddPartSheet = true
-                }
+                },
+                onCombineRequested: editCombination
             )
         } detail: {
             VStack(spacing: 0) {
@@ -73,7 +80,8 @@ struct DocumentRootView: View {
                         case .preview:
                             PartPreviewView(
                                 document: document,
-                                onExportRequested: exportSelectedPart
+                                onExportRequested: exportSelectedPart,
+                                onEditCombination: editCombination
                             )
                         }
                     }
@@ -102,7 +110,7 @@ struct DocumentRootView: View {
             \.documentBandCommands,
             DocumentBandCommands(
                 deleteSelectedBand: deleteSelectedBand,
-                canDeleteSelectedBand: document.selectedBandID != nil
+                canDeleteSelectedBand: document.selectedCombination == nil && document.selectedBandID != nil
             )
         )
         .toolbar {
@@ -202,7 +210,7 @@ struct DocumentRootView: View {
                 }
                 .pickerStyle(.segmented)
                 .frame(width: 180)
-                .disabled(document.pdfDocument == nil)
+                .disabled(document.pdfDocument == nil || document.isPickingInstrumentNames)
             }
         }
         .onAppear {
@@ -213,6 +221,9 @@ struct DocumentRootView: View {
         }
         .sheet(isPresented: $showingAddPartSheet) {
             AddPartSheet(document: document, isPresented: $showingAddPartSheet)
+        }
+        .sheet(item: $combinationEditor) { editor in
+            CombinedPartSheet(document: document, original: editor.original)
         }
         .sheet(isPresented: $showingStaffDetectionSheet) {
             StaffDetectionView(document: document)
@@ -235,21 +246,22 @@ struct DocumentRootView: View {
         scoreExtractionWindow.show(document: document)
     }
 
-    private var exportableParts: [PartModel] {
-        document.project.parts.filter { part in
-            document.project.bands.contains { $0.partID == part.id && !$0.excluded }
-        }
+    private func editCombination(_ original: CombinedPart?) {
+        guard !document.isPickingInstrumentNames else { return }
+        document.setHeaderSelectionEditing(false)
+        document.setPageRectificationEditing(false)
+        combinationEditor = CombinationEditor(original: original)
     }
 
     private var exportSelectedDisabled: Bool {
         guard let selectedPartID = document.selectedPartID else { return true }
         guard document.pdfDocument != nil else { return true }
-        return document.project.bands.contains(where: { $0.partID == selectedPartID && !$0.excluded }) == false
+        return !document.project.exportableParts.contains { $0.id == selectedPartID }
     }
 
     private var exportAllDisabled: Bool {
         guard document.pdfDocument != nil else { return true }
-        return exportableParts.isEmpty
+        return document.project.exportableParts.isEmpty
     }
 
     private var primaryExportTitle: String {
@@ -329,7 +341,7 @@ struct DocumentRootView: View {
     }
 
     private func deleteSelectedBand() {
-        guard let selectedBandID = document.selectedBandID else { return }
+        guard document.selectedCombination == nil, let selectedBandID = document.selectedBandID else { return }
         document.deleteBand(selectedBandID)
     }
 

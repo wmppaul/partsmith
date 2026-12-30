@@ -46,7 +46,7 @@ The comparison below shows the fresh aligned Auto crop above and the assisted Vi
 
 ![Fresh aligned Auto and the assisted Viola output at source page 8, system 2](../Tests/quality_control/brahms-recheck-2026-10-10/focused-comparisons/viola-p08s2-before-after.png)
 
-This is a reviewed draft for further cleanup and test driving. Neighboring fragments and difficult page turns remain; performance turns have not been certified. No production detection algorithm or app binary was changed by this recheck. The current download remains [Alpha 6](https://github.com/wmppaul/partsmith/releases/tag/v0.1.0-alpha.6).
+This is a reviewed draft for further cleanup and test driving. Neighboring fragments and difficult page turns remain. The recheck used [Alpha 6](https://github.com/wmppaul/partsmith/releases/tag/v0.1.0-alpha.6). See the [current download](../README.md#download) for the latest features.
 
 ## How to use these findings
 

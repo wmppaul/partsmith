@@ -25,14 +25,18 @@ enum PartPDFExporter {
     }
 
     static func exportAll(document: PartsmithDocument, to directoryURL: URL) throws {
-        let exportableParts = document.project.parts.filter { part in
-            document.project.bands.contains { $0.partID == part.id && !$0.excluded }
-        }
+        let exportableParts = document.project.exportableParts
 
         guard exportableParts.isEmpty == false else {
             throw NSError(domain: "Partsmith", code: 2003, userInfo: [NSLocalizedDescriptionKey: "There are no parts with included bands to export."])
         }
 
+        for group in document.project.combinedParts where exportableParts.contains(where: { $0.id == group.id }) {
+            if let issue = document.project.combinationIssue(memberIDs: group.memberIDs) {
+                throw NSError(domain: "Partsmith", code: 2004,
+                    userInfo: [NSLocalizedDescriptionKey: "Check “\(group.output.name)”. \(issue)"])
+            }
+        }
         try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
 
         var usedNames: Set<String> = []
@@ -150,6 +154,17 @@ enum PartPDFExporter {
 
         for placement in page.placements {
             guard !isCancelled() else { throw CancellationError() }
+            if let name = placement.instrumentLabel, let rect = placement.instrumentLabelRect {
+                let paragraph = NSMutableParagraphStyle()
+                paragraph.alignment = .right
+                paragraph.lineBreakMode = .byTruncatingMiddle
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+                (name as NSString).draw(in: rect, withAttributes: [
+                    .font: PartLayoutEngine.instrumentFont, .foregroundColor: NSColor.black, .paragraphStyle: paragraph
+                ])
+                NSGraphicsContext.restoreGraphicsState()
+            }
             drawEditorialLabel(for: placement, in: context)
             for marking in placement.sourceMarkings {
                 try sourcePageCache.draw(pageIndex: placement.sourcePageIndex,

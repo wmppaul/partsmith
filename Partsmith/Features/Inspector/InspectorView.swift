@@ -12,7 +12,7 @@ struct InspectorView: View {
                 rectificationSection
                 projectInfoSection
 
-                if let selectedBand = document.selectedBand {
+                if document.selectedCombination == nil, let selectedBand = document.selectedBand {
                     selectedBandSection(selectedBand)
                 }
 
@@ -188,6 +188,9 @@ struct InspectorView: View {
             inspectorRow(label: "Source PDF", value: document.project.sourceFilename ?? "Not imported")
             inspectorRow(label: "Pages", value: "\(document.project.pageCount)")
             inspectorRow(label: "Parts", value: "\(document.project.parts.count)")
+            if !document.project.combinedParts.isEmpty {
+                inspectorRow(label: "Combined Parts", value: "\(document.project.combinedParts.count)")
+            }
         }
     }
 
@@ -208,25 +211,49 @@ struct InspectorView: View {
 
     private func partSection(_ part: PartModel) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Selected Part")
-                .font(.headline)
-
-            TextField(
-                "Part name",
-                text: Binding(
-                    get: { document.part(withID: part.id)?.name ?? part.name },
-                    set: { document.updatePartName(part.id, name: $0) }
+            if let group = document.selectedCombination {
+                Label("Combined Part", systemImage: "square.stack.3d.up")
+                    .font(.headline)
+                Text(group.output.name).fontWeight(.medium)
+                ForEach(group.memberIDs, id: \.self) { id in
+                    if let member = document.part(withID: id) {
+                        Button {
+                            document.selectPart(id)
+                        } label: {
+                            HStack {
+                                RoundedRectangle(cornerRadius: 3)
+                                    .fill(member.swiftUIColor)
+                                    .frame(width: 12, height: 12)
+                                Text(member.name)
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("Open \(member.name) to adjust its crops.")
+                    }
+                }
+            } else {
+                Text("Selected Part")
+                    .font(.headline)
+                TextField(
+                    "Part name",
+                    text: Binding(
+                        get: { document.part(withID: part.id)?.name ?? part.name },
+                        set: { document.updatePartName(part.id, name: $0) }
+                    )
                 )
-            )
 
-            ColorPicker(
-                "Color",
-                selection: Binding(
-                    get: { document.part(withID: part.id)?.swiftUIColor ?? part.swiftUIColor },
-                    set: { document.updatePartColor(part.id, color: NSColor($0)) }
-                ),
-                supportsOpacity: false
-            )
+                ColorPicker(
+                    "Color",
+                    selection: Binding(
+                        get: { document.part(withID: part.id)?.swiftUIColor ?? part.swiftUIColor },
+                        set: { document.updatePartColor(part.id, color: NSColor($0)) }
+                    ),
+                    supportsOpacity: false
+                )
+            }
 
             if document.project.projectSettings.headerDisplayMode == .typed {
                 VStack(alignment: .leading, spacing: 6) {
@@ -272,22 +299,27 @@ struct InspectorView: View {
             ))
             .help("Distribute complete systems between pages while keeping the selected scale and system gap.")
 
-            Toggle("Use Consistent Scale", isOn: Binding(
-                get: { document.part(withID: part.id)?.layoutSettings.useConsistentScale ?? true },
-                set: { document.updatePartConsistentScale(part.id, enabled: $0) }
-            ))
-            .help("Use one scale for this part's systems, preserving relative notation sizes from the source.")
+            if document.selectedCombination == nil {
+                Toggle("Use Consistent Scale", isOn: Binding(
+                    get: { document.part(withID: part.id)?.layoutSettings.useConsistentScale ?? true },
+                    set: { document.updatePartConsistentScale(part.id, enabled: $0) }
+                ))
+                .help("Use one scale for this part's systems, preserving relative notation sizes from the source.")
 
-            Divider()
-            Button("Find & Compress Rests", systemImage: "wand.and.stars") {
-                document.autoDetectRestReplacements(partID: part.id)
+                Divider()
+                Button("Find & Compress Rests", systemImage: "wand.and.stars") {
+                    document.autoDetectRestReplacements(partID: part.id)
+                }
+                .disabled(document.restAutoProgress != nil || document.sourcePDFData == nil)
+                .help("Count and compress confidently recognized full-bar rest strips in this part. Original crops remain available.")
+                Text("Whole-bar rests are counted on this Mac. Notes and uncertain passages keep their original notation.")
+                    .font(.caption).foregroundStyle(.secondary)
+
+                bandOrderSection(part)
+            } else {
+                Text("Combined parts use a consistent scale to keep barlines aligned.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
-            .disabled(document.restAutoProgress != nil || document.sourcePDFData == nil)
-            .help("Count and compress confidently recognized full-bar rest strips in this part. Original crops remain available.")
-            Text("Whole-bar rests are counted on this Mac. Notes and uncertain passages keep their original notation.")
-                .font(.caption).foregroundStyle(.secondary)
-
-            bandOrderSection(part)
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -379,7 +411,8 @@ struct InspectorView: View {
             Text("Spacing is kept at the selected value. Larger gaps may add pages.")
                 .font(.caption).foregroundStyle(.secondary)
 
-            if document.project.parts.contains(where: { $0.layoutSettings.usesSharedLayout != true }) {
+            if document.project.parts.contains(where: { $0.layoutSettings.usesSharedLayout != true }) ||
+                document.project.combinedParts.contains(where: { $0.output.layoutSettings.usesSharedLayout != true }) {
                 Button("Use These Settings for All Parts") {
                     document.applyPartLayoutToAllParts(part.id)
                 }

@@ -21,6 +21,9 @@ Partsmith extracts parts by preserving the score's printed notation in editable 
 
 ## Editing and layout
 
+- **Combined parts follow existing crops.** A printed name or neighboring staff fragment in the crop can appear alongside the added instrument label. Edit the original instrument to adjust it. Very large groups shrink to fit one page per system. Check readability, especially if the original score includes a wide label area.
+- **Check system matches and rests.** Partsmith uses source page and system numbers when available. On pages with unnumbered crops it matches by vertical order and requires equal band counts, including excluded bands. Equal counts alone cannot establish musical alignment. Missing bands do not create counted rests. Combined parts keep each system's rests separate.
+- Save projects with combinations in Alpha 7 or later. Earlier builds can discard the combinations when saving.
 - **Scale, System Gap and Side Margins are shared by default**, with **Customize This Part** for local overrides. **Use These Settings for All Parts** clears those overrides in one undoable step. Other options, including page balancing and consistent scale, remain per-part settings.
 - **Scale can exceed the available page width.** The Inspector's **Fits Within Margins** value is guidance, not a clamp. Oversized notation can enter the margins and be clipped at the paper edge in Preview and exported PDFs. An unusually tall indivisible crop still shrinks to fit the page height; inspect its readability.
 - **System Gap is literal**, including with **Balance Page Fill** enabled. Balancing can change page breaks while keeping the chosen gap; a large gap can add pages. The app does not read the music to choose comfortable performance page turns. Explicit breaks and editorial labels are available.

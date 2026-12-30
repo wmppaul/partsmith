@@ -292,7 +292,14 @@ final class PartsmithDocument: ReferenceFileDocument, ObservableObject {
             }
         }
     }
-    @Published var canvasMode: CanvasMode
+    @Published var canvasMode: CanvasMode {
+        didSet {
+            if canvasMode == .source, let group = selectedCombination {
+                selectedPartID = group.memberIDs.first
+                selectedBandID = nil
+            }
+        }
+    }
     @Published var zoomMode: ZoomMode
     @Published var isEditingHeaderSelection: Bool {
         didSet {
@@ -466,7 +473,11 @@ final class PartsmithDocument: ReferenceFileDocument, ObservableObject {
 
     var selectedPart: PartModel? {
         guard let selectedPartID else { return nil }
-        return project.parts.first(where: { $0.id == selectedPartID })
+        return part(withID: selectedPartID)
+    }
+
+    var selectedCombination: CombinedPart? {
+        project.combinedParts.first { $0.id == selectedPartID }
     }
 
     var selectedBand: BandModel? {
@@ -476,6 +487,7 @@ final class PartsmithDocument: ReferenceFileDocument, ObservableObject {
 
     func part(withID partID: UUID) -> PartModel? {
         project.parts.first(where: { $0.id == partID })
+            ?? project.combinedParts.first(where: { $0.id == partID })?.output
     }
 
     func band(withID bandID: UUID) -> BandModel? {
@@ -1056,6 +1068,11 @@ final class PartsmithDocument: ReferenceFileDocument, ObservableObject {
     }
 
     func selectPart(_ partID: UUID?) {
+        if project.combinedParts.contains(where: { $0.id == partID }) {
+            guard !isPickingInstrumentNames else { return }
+            selectedBandID = nil
+            canvasMode = .preview
+        }
         if partID != nil {
             isEditingHeaderSelection = false
             isEditingPageRectification = false
@@ -1156,8 +1173,44 @@ final class PartsmithDocument: ReferenceFileDocument, ObservableObject {
         isEditingPageRectification = false
     }
 
+    @discardableResult
+    func saveCombinedPart(id: UUID? = nil, name: String, memberIDs: [UUID]) -> UUID? {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let existing = project.combinedParts.first { $0.id == id }
+        guard !isPickingInstrumentNames, id == nil || existing != nil,
+              !name.isEmpty, project.combinationIssue(memberIDs: memberIDs) == nil,
+              !(project.parts + project.combinedParts.map(\.output)).contains(where: {
+                  $0.id != id && $0.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                      .caseInsensitiveCompare(name) == .orderedSame
+              }) else { return nil }
+        var output = existing?.output ?? PartModel(id: UUID(), name: name,
+            color: ColorData(nsColor: .systemBlue), layoutSettings: defaultPartLayoutSettings(), createdAt: .now)
+        output.name = name
+        let combination = CombinedPart(output: output, memberIDs: memberIDs)
+        if combination != existing {
+            commit(actionName: existing == nil ? "Combine Parts" : "Edit Combined Part") { project, _ in
+                if let index = project.combinedParts.firstIndex(where: { $0.id == id }) {
+                    project.combinedParts[index] = combination
+                } else {
+                    project.combinedParts.append(combination)
+                }
+            }
+        }
+        selectPart(output.id)
+        return output.id
+    }
+
     func deletePart(_ partID: UUID) {
-        commit(actionName: "Delete Part") { project, _ in
+        let isCombined = project.combinedParts.contains { $0.id == partID }
+        commit(actionName: isCombined ? "Delete Combined Part" : "Delete Part") { project, _ in
+            if isCombined {
+                project.combinedParts.removeAll { $0.id == partID }
+                return
+            }
+            for index in project.combinedParts.indices {
+                project.combinedParts[index].memberIDs.removeAll { $0 == partID }
+            }
+            project.combinedParts.removeAll { $0.memberIDs.count < 2 }
             project.parts.removeAll { $0.id == partID }
             project.bands.removeAll { $0.partID == partID }
         }
@@ -1256,11 +1309,13 @@ final class PartsmithDocument: ReferenceFileDocument, ObservableObject {
             project.projectSettings.interSystemGap = effective.interSystemGap
             project.projectSettings.margins.leading = margins.leading
             project.projectSettings.margins.trailing = margins.trailing
-            for index in project.parts.indices {
-                project.parts[index].layoutSettings.usesSharedLayout = true
-                project.parts[index].layoutSettings.sideMarginPoints = nil
-                project.parts[index].layoutSettings.sideMarginOverride = nil
+            func link(_ settings: inout PartLayoutSettings) {
+                settings.usesSharedLayout = true
+                settings.sideMarginPoints = nil
+                settings.sideMarginOverride = nil
             }
+            for index in project.parts.indices { link(&project.parts[index].layoutSettings) }
+            for index in project.combinedParts.indices { link(&project.combinedParts[index].output.layoutSettings) }
         }
     }
 
@@ -1504,6 +1559,7 @@ final class PartsmithDocument: ReferenceFileDocument, ObservableObject {
     }
 
     func createBand(on pageIndex: Int, centerFraction: Double, partID: UUID) {
+        guard project.parts.contains(where: { $0.id == partID }) else { return }
         let halfHeight = preferredHalfHeight()
         let band = BandModel(
             id: UUID(),
@@ -2038,8 +2094,11 @@ final class PartsmithDocument: ReferenceFileDocument, ObservableObject {
 
     private func updatePart(partID: UUID, actionName: String, mutation: (inout PartModel) -> Void) {
         commit(actionName: actionName) { project, _ in
-            guard let index = project.parts.firstIndex(where: { $0.id == partID }) else { return }
-            mutation(&project.parts[index])
+            if let index = project.parts.firstIndex(where: { $0.id == partID }) {
+                mutation(&project.parts[index])
+            } else if let index = project.combinedParts.firstIndex(where: { $0.id == partID }) {
+                mutation(&project.combinedParts[index].output)
+            }
         }
     }
 
@@ -2459,7 +2518,7 @@ final class PartsmithDocument: ReferenceFileDocument, ObservableObject {
     }
 
     private func clampSelectionsToCurrentState() {
-        if let selectedPartID, project.parts.contains(where: { $0.id == selectedPartID }) == false {
+        if let selectedPartID, part(withID: selectedPartID) == nil {
             self.selectedPartID = project.parts.first?.id
         }
 

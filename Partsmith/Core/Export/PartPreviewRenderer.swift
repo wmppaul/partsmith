@@ -14,9 +14,11 @@ struct PartPreviewSnapshot: Equatable {
         self.sourcePDFData = sourcePDFData
         var snapshot = project
         snapshot.modifiedAt = snapshot.createdAt
-        snapshot.parts = project.parts.filter { $0.id == partID }
+        snapshot.combinedParts = project.combinedParts.filter { $0.id == partID }
+        let members = Set(snapshot.combinedParts.first?.memberIDs ?? [partID])
+        snapshot.parts = project.parts.filter { members.contains($0.id) }
         // Excluded bands remain ordering barriers for optional rest joining.
-        snapshot.bands = project.bands.filter { $0.partID == partID }
+        snapshot.bands = project.bands.filter { members.contains($0.partID) }
         var pages = Set(snapshot.bands.map(\.pageIndex))
         if let header = snapshot.projectSettings.headerSelection { pages.insert(header.pageIndex) }
         snapshot.pageRectifications = project.pageRectifications.filter { pages.contains($0.pageIndex) }

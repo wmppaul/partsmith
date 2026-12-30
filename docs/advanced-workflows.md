@@ -1,6 +1,6 @@
 # Advanced Partsmith workflows
 
-Start with the illustrated [Getting Started guide](getting-started.md) for opening a score, running Auto Extract and exporting your first parts. Use the tasks below when a score needs more assistance. These instructions describe the downloadable Alpha 6 app.
+Start with the illustrated [Getting Started guide](getting-started.md) for opening a score, running Auto Extract and exporting your first parts. These instructions describe the downloadable Alpha 7 app.
 
 Partsmith preserves the source's printed notation. Before using a part in rehearsal or performance, compare its pages with the full score: check the instrument, every measure, notes, lyrics and directions. Clean-looking crops alone do not establish a complete part.
 
@@ -113,6 +113,23 @@ Directions, changed printed context, repeats, page breaks and gaps in the source
 - **Recover the notation:** choose **Restore Original Crop** on a compressed source strip, or Undo. Inserted rests for an absent instrument have no printed source crop; correct their **Bars of rest** and choose **Update Rest**.
 
 Recheck every rest count and the following entrance against the full score. Compression cannot recover notes already removed by an incorrect crop.
+
+## Combine instruments in one part
+
+Use this for a rehearsal part with two or more instruments reading the same measures together. You can use the same bass line in **Voice + Bass** and **Violin + Bass**.
+
+1. Give each instrument at least one included crop. Select the first instrument in the sidebar and click **Combine Parts…** below **New Part**. The current instrument starts checked.
+2. Check the other instruments. Their staves appear in list order, one group per system. Keep the suggested name or type your own.
+3. Click **Create Combined Part**. Preview opens the result. Repeat to create another combination, then save the project.
+4. Choose **Export PDF** for this combination alone or **File → Export All…** for every individual and combined part.
+
+<img src="images/combine-parts.png" alt="Combine Parts with Soprano and Basso ed Organo checked and a suggested name" width="510">
+
+Select an entry under **Combined Parts** and choose **Edit Combined Part…** to change its name or players. To adjust the music, open the original instrument and edit its crop. Every combination that uses it updates too. To change spacing for just the combination, turn on **Customize This Part** in its Inspector. Deleting a combined part leaves the instruments intact.
+
+Partsmith keeps each group together at page turns. Any member's explicit page break starts a new page for the group. A long piano rest is shown one system at a time so the pianist can follow another player's entries. The individual piano part can still join those rests.
+
+For manual crops, check that each instrument has a band for every system on the page, in top-to-bottom order. Exclude a band to hide it while keeping its place. If a player drops out of the score, use [system assignment](#scores-that-hide-silent-instruments) to add counted rests. Combining parts alone cannot infer silence.
 
 ## Save, reopen and export
 

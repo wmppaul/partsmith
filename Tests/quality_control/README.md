@@ -1,5 +1,9 @@
 # Complete input corpus quality control
 
+## December 30 combined parts
+
+The [Alpha 7 review](combined-parts-release-2026-12-30/README.md) checks combinations using Ave verum corpus, the opening of Mozart K. 488 and the complete 39-page Brahms quartet scan. It covers the checkbox editor, saved links, system matching, page turns and PDF export.
+
 ## October 10 Brahms quartet recheck and illustrated app guides
 
 The [current quartet recheck](../../docs/brahms-quartet-review.md) covers both complete editions and all four parts: 480 staves in IMSLP09200 and 604 in IMSLP93521. Fresh Auto retains source-system coverage but still misses shared directions; the 25-page scan has confirmed absent ending pairs, while the 39-page scan still needs the earlier Viola direction repair. The [assisted 39-page delivery](../../output/pdf/brahms-recheck-2026-10-10/README.md) retains the seven reviewed trims and adds 72 source-reviewed rehearsal/fermata copies. This is assisted correction, not a production detector change.
