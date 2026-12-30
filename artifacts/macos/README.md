@@ -1,6 +1,8 @@
 # Partsmith macOS builds
 
-[Download Partsmith v0.1.0-alpha.7](https://github.com/wmppaul/partsmith/releases/tag/v0.1.0-alpha.7) for the Mac ZIP, checksum and release notes. The repository's [Partsmith-extraction-preview-macos.zip](Partsmith-extraction-preview-macos.zip) contains the same reviewed app. Unzip and open `Partsmith.app`. **About Partsmith** shows version 0.1.0, build 7.
+[Download Partsmith Alpha 7 for Mac](https://raw.githubusercontent.com/wmppaul/partsmith/v0.1.0-alpha.7/artifacts/macos/Partsmith-extraction-preview-macos.zip) · [Checksum](../../docs/releases/v0.1.0-alpha.7.json) · [Release notes](../../docs/releases/v0.1.0-alpha.7.md)
+
+Unzip and open `Partsmith.app`. **About Partsmith** shows version 0.1.0, build 7.
 
 Requires macOS 14 or later, on Apple Silicon or Intel. The app is ad hoc signed and not notarized. If macOS blocks opening it, attempt to launch it and then use **System Settings → Privacy & Security → Open Anyway**.
 

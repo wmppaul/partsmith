@@ -2,7 +2,7 @@
 
 Turn a full-score PDF into editable parts using **Auto Extract** on your Mac. The numbered screenshots use a scanned Brahms string quartet in Alpha 6. Alpha 7 adds **Combine Parts…** below **New Part** in the sidebar.
 
-**[Download Partsmith for macOS](https://github.com/wmppaul/partsmith/releases/tag/v0.1.0-alpha.7)** · [Advanced workflows](advanced-workflows.md) · [Known limitations](../KNOWN_LIMITATIONS.md)
+**[Download Partsmith Alpha 7 for Mac](https://raw.githubusercontent.com/wmppaul/partsmith/v0.1.0-alpha.7/artifacts/macos/Partsmith-extraction-preview-macos.zip)** · [Advanced workflows](advanced-workflows.md) · [Known limitations](../KNOWN_LIMITATIONS.md)
 
 Requires macOS 14 or later, on Apple Silicon or Intel. Unzip and open `Partsmith.app`. If macOS blocks this unnotarized alpha, try opening it first, then use **System Settings → Privacy & Security → Open Anyway**. Processing runs locally; you do not need an internet connection after downloading.
 

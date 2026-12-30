@@ -1,16 +1,20 @@
 # Partsmith
 
+**[↓ Download Partsmith Alpha 7 for Mac (ZIP, 4.1 MB)](https://raw.githubusercontent.com/wmppaul/partsmith/v0.1.0-alpha.7/artifacts/macos/Partsmith-extraction-preview-macos.zip)**
+
+macOS 14 or later · Apple Silicon and Intel · [Getting started](docs/getting-started.md) · [Release notes](docs/releases/v0.1.0-alpha.7.md)
+
 Partsmith turns a full-score PDF into editable instrument parts on your Mac. Start with **Auto Extract**: choose the music pages, identify the instruments, then let Partsmith find and assign the staves. Refine the results directly in each part's Preview and export a PDF for every instrument.
 
 The app preserves the original engraving or scanned notation. Staff detection, printed-name recognition, deskew and eligible rest compression run locally—no internet connection, Python installation or AI service is needed.
 
 ## Download
 
-**[Download Partsmith v0.1.0-alpha.7 for macOS](https://github.com/wmppaul/partsmith/releases/download/v0.1.0-alpha.7/Partsmith-v0.1.0-alpha.7-macos.zip)** · [Release notes](https://github.com/wmppaul/partsmith/releases/tag/v0.1.0-alpha.7)
+[Download Alpha 7](https://raw.githubusercontent.com/wmppaul/partsmith/v0.1.0-alpha.7/artifacts/macos/Partsmith-extraction-preview-macos.zip) and unzip it. Open `Partsmith.app`. To check your version, choose **Partsmith → About Partsmith** and look for **0.1.0 (7)**.
 
-Requires **macOS 14 or later**; supports Apple Silicon and Intel. Unzip the download and open `Partsmith.app`. This alpha is ad hoc signed, not notarized. If macOS blocks it, open **System Settings → Privacy & Security → Open Anyway** after trying to launch it.
+This alpha uses an ad hoc signature and has no Apple notarization. If macOS blocks it, open **System Settings → Privacy & Security → Open Anyway** after trying to launch it.
 
-The [in-repository preview ZIP](artifacts/macos/Partsmith-extraction-preview-macos.zip) contains the same reviewed build. See [known limitations](KNOWN_LIMITATIONS.md) before preparing performance parts.
+See the [build review and checksum](Tests/quality_control/combined-parts-release-2026-12-30/publication.json) and [known limitations](KNOWN_LIMITATIONS.md) before preparing performance parts.
 
 ## Getting started with Auto Extract
 
