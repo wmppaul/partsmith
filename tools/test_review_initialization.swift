@@ -7,6 +7,105 @@ import PDFKit
     static func check(_ condition: @autoclosure () -> Bool, _ message: String) {
         checks += 1; if !condition() { fatalError(message) }
     }
+    static func checkKeepOut(source: Data, profile: ScoreExtractionProfile, page: ScorePageAnalysis) throws {
+        var left = page
+        left.pageIndex = 2
+        left.sharedNavigation = nil
+        var mixed = page
+        mixed.pageIndex = 5
+        mixed.sharedNavigation = nil
+        mixed.staves = (0..<16).map { row in
+            let top = 0.05 + Double(row) * 0.055
+            return ScoreObservedStaff(StaffBandCandidate(id: row, staffLineFractions: (0..<5).map { top + Double($0) * 0.004 },
+                topFraction: top - 0.006, bottomFraction: top + 0.022, confidence: 1, warnings: []))
+        }
+        mixed.inkComponents = [.init(bounds: [0.15, 0.60, 0.18, 0.62], staffIDs: [10])]
+        var eight = profile
+        eight.parts = (1...8).map { ScorePartDefinition(id: "p\($0)", name: "Instrument \($0)", staffCount: 1) }
+        left.staves = Array(mixed.staves.prefix(8))
+        var review = ScoreDetectionReview.initial(profile: eight, analyses: [left, mixed], selectedPageIndices: [2, 5],
+            sourcePDFData: source, rectifications: [])
+        let original = review
+        try review.setKeepOut(on: 5, staffIDs: Set(8...15))
+        check(review.plan.canApply && review.plan.pages[1].assignments.flatMap(\.candidateIDs) == Array(0...7),
+              "Keep only the first eight of sixteen staves on page six")
+        check(review.plan.pages[0] == original.plan.pages[0] && review.analyses[0] == left && review.selectedPageIndices == [2, 5],
+              "Sparse ranges and other source pages are unchanged")
+        check(review.plan.bands.allSatisfy { $0.generatedRest == nil && !$0.warnings.contains { $0.contains("evidence is unavailable") } },
+              "Kept-out staff ink still supports compact crops without generating rests")
+        try review.setKeepOut(on: 5, staffIDs: Set(0...3).union(12...15))
+        check(review.plan.canApply && review.plan.pages[1].assignments.flatMap(\.candidateIDs) == Array(4...11),
+              "Both ends of one page can be skipped and original IDs retained")
+        try review.setKeepOut(on: 5, staffIDs: Set(4...11))
+        check(!review.plan.canApply, "Do not fabricate one system across a gap in the middle of the page")
+        try review.setKeepOut(on: 5, staffIDs: Set(0...15))
+        check(review.plan.canApply && review.excludedPageReasons[5] != nil && review.plan.pages.map(\.pageIndex) == [2],
+              "An entirely grey page leaves only the other selected music")
+        try review.setKeepOut(on: 5, staffIDs: [])
+        check(review.analyses == original.analyses && review.plan == original.plan && review.excludedPageReasons.isEmpty,
+              "Reset restores the original page exactly")
+        for (index, ids) in [(2, Set([99])), (0, Set([0]))] {
+            do { try review.setKeepOut(on: index, staffIDs: ids); fatalError("Rejected staff or page was accepted") }
+            catch is ScoreDetectionReview.KeepOutError { check(review.plan == original.plan, "Invalid selections are atomic") }
+        }
+        mixed.staves.removeLast()
+        var uneven = ScoreDetectionReview.initial(profile: eight, analyses: [mixed], sourcePDFData: source, rectifications: [])
+        check(!uneven.plan.canApply, "Untrimmed mixed system count requires review")
+        try uneven.setKeepOut(on: 5, staffIDs: Set(8...14))
+        check(uneven.plan.canApply && uneven.plan.bands.count == 8, "Keep Out runs before cadence matching")
+        var marked = page
+        marked.sharedNavigation?.append(.init(anchorStaffID: 3, bounds: [0.4, 0.80, 0.85, 0.83], recognizedText: "Fine", isBelow: true))
+        var kept = ScoreDetectionReview.initial(profile: profile, analyses: [marked], sourcePDFData: source, rectifications: [])
+        try kept.setKeepOut(on: 0, staffIDs: [0, 1])
+        check(kept.plan.canApply && kept.plan.bands.flatMap(\.sourceMarkings).map(\.topFraction) == [0.80],
+              "Only the retained system's direction follows its new number")
+        let document = PartsmithDocument(sourcePDFData: source)
+        check(document.addScoreParts(from: kept) == 2 && document.project.bands.allSatisfy {
+            $0.topFraction > 0.45 && $0.generatedRest == nil && $0.sourceSystemIndex == 0
+        }, "Auto adds only the retained system, without silent bands for the excluded system")
+        var variable = profile
+        variable.requiresSystemAssignment = true
+        var correction = try ScoreSystemAssignment.assign(page: page, profile: variable, pagePlan: nil, existingOverride: nil,
+            systemIndex: 0, candidateIDs: [0], presentPartIDs: ["vln"], startBarNumber: 1, barCount: 5)
+        correction = try ScoreSystemAssignment.assign(page: page, profile: variable, pagePlan: nil, existingOverride: correction,
+            systemIndex: 1, candidateIDs: [1], presentPartIDs: ["vc"], startBarNumber: 6, barCount: 6)
+        correction = try ScoreSystemAssignment.assign(page: page, profile: variable, pagePlan: nil, existingOverride: correction,
+            systemIndex: 2, candidateIDs: [2, 3], presentPartIDs: ["vln", "vc"], startBarNumber: 12, barCount: 3)
+        var assigned = ScoreDetectionReview.initial(profile: variable, analyses: [page], overrides: [correction],
+            sourcePDFData: source, rectifications: [])
+        try assigned.setKeepOut(on: 0, staffIDs: [1])
+        check(assigned.plan.canApply && assigned.plan.bands.compactMap(\.generatedRest).map(\.barCount) == [5]
+              && assigned.plan.bands.flatMap(\.candidateIDs) == [0, 2, 3] && assigned.overrides[0].systems.last?.systemIndex == 1,
+              "Interior skip preserves complete manual assignments and only their own counted rests")
+        assigned.overrides[0].systems[1].barCount = 7
+        assigned.replan()
+        try assigned.setKeepOut(on: 0, staffIDs: [0])
+        check(assigned.plan.canApply && assigned.overrides[0].systems.map(\.barCount) == [6, 7],
+              "Expanding one edge revives the earlier system while preserving a later bar-count edit")
+        try assigned.setKeepOut(on: 0, staffIDs: [])
+        check(assigned.overrides == [correction] && assigned.plan.canApply, "Reset recovers original assignment edits")
+        var earlier = page, later = page
+        earlier.sharedNavigation = nil
+        later.sharedNavigation = nil
+        later.pageIndex = 1
+        let first = ScoreEndingMember(sourcePageIndex: 0, sourceSystemIndex: 1, anchorStaffID: 2,
+            bounds: [0.15, 0.49, 0.35, 0.53], role: .first, evidence: [])
+        let second = ScoreEndingMember(sourcePageIndex: 1, sourceSystemIndex: 0, anchorStaffID: 0,
+            bounds: [0.15, 0.13, 0.35, 0.17], role: .second, evidence: [])
+        earlier.sharedEndings = [.init(sourcePageIndex: 0, anchorStaffID: 2, systemIndex: 1,
+            bounds: first.bounds, members: [first, second])]
+        later.sharedEndings = [.init(sourcePageIndex: 1, anchorStaffID: 0, systemIndex: 0,
+            bounds: second.bounds, members: [first, second])]
+        var paired = ScoreDetectionReview.initial(profile: profile, analyses: [earlier, later], sourcePDFData: source, rectifications: [])
+        let pairPlan = paired.plan
+        check(pairPlan.bands.flatMap(\.sourceMarkings).count == 2, "Both printed endings are copied before trimming")
+        try paired.setKeepOut(on: 0, staffIDs: [2, 3])
+        check(paired.plan.canApply && paired.plan.bands.flatMap(\.sourceMarkings).isEmpty,
+              "Removing one ending also suppresses the other automatic copy")
+        try paired.setKeepOut(on: 0, staffIDs: [])
+        check(paired.plan == pairPlan && paired.analyses == [earlier, later],
+              "Reset restores both halves of a paired ending including the unaffected source page")
+    }
     static func main() throws {
         let source = Data([1, 2, 3])
         let header = SourceHeaderSelection(pageIndex: 5, topFraction: 0.02, bottomFraction: 0.10,
@@ -84,6 +183,7 @@ import PDFKit
         let context = CGContext(consumer: CGDataConsumer(data: data as CFMutableData)!, mediaBox: &bounds, nil)!
         context.beginPDFPage(nil); context.endPDFPage(); context.closePDF()
         let sourcePDF = data as Data
+        try checkKeepOut(source: sourcePDF, profile: pairProfile, page: navigationPage)
         var navigationReview = ScoreDetectionReview.initial(profile: pairProfile, analyses: [navigationPage],
             sourcePDFData: sourcePDF, rectifications: [])
         check(navigationReview.plan.canApply && navigationReview.plan.bands.count == 4,
@@ -146,6 +246,6 @@ import PDFKit
         navigationOverride.systems[0].bands[0].sourceMarkingsBelow = [true, false]
         check(!ScoreExtractionPlanner.plan(pages: [navigationPage], profile: pairProfile, overrides: [navigationOverride]).canApply,
               "Mismatched position metadata fails before silently assigning the wrong side")
-        print("PASS: \(checks) initial-review equality, source metadata, exclusion/restoration, shared heading, global validation and cancellation checks")
+        print("PASS: \(checks) initial review, Keep Out, source metadata, exclusion/restoration, shared directions, global validation and cancellation checks")
     }
 }

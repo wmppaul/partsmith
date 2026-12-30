@@ -38,6 +38,7 @@ struct DocumentRootView: View {
     @Environment(\.undoManager) private var undoManager
 
     @State private var presentedError: PresentedError?
+    @State private var showsInspector = true
     @State private var showingAddPartSheet = false
     @State private var combinationEditor: CombinationEditor?
     @State private var showingStaffDetectionSheet = false
@@ -59,36 +60,24 @@ struct DocumentRootView: View {
                 },
                 onCombineRequested: editCombination
             )
+            .navigationSplitViewColumnWidth(min: 184, ideal: 208, max: 300)
         } detail: {
             VStack(spacing: 0) {
+                scoreControls
+                Divider()
+                // Keep the PDF's intrinsic size out of the window's minimum size.
                 HSplitView {
-                    Group {
-                        switch document.canvasMode {
-                        case .source:
-                            SourceCanvasView(
-                                document: document,
-                                onImportRequested: importPDF,
-                                onImportDropped: importPDF(from:),
-                                onNewPartRequested: {
-                                    document.setHeaderSelectionEditing(false)
-                                    document.setPageRectificationEditing(false)
-                                    showingAddPartSheet = true
-                                },
-                                onAutoExtractRequested: showAutoExtract,
-                                onFinishPickingInstrumentNames: scoreExtractionWindow.finishPickingNames
-                            )
-                        case .preview:
-                            PartPreviewView(
-                                document: document,
-                                onExportRequested: exportSelectedPart,
-                                onEditCombination: editCombination
-                            )
-                        }
+                    GeometryReader { proxy in
+                        canvas
+                            .frame(width: proxy.size.width, height: proxy.size.height)
+                            .clipped()
                     }
-                    .frame(minWidth: 760, maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(minWidth: 0, idealWidth: 680, maxWidth: .infinity, maxHeight: .infinity)
 
-                    InspectorView(document: document)
-                        .frame(minWidth: 300, idealWidth: 320, maxWidth: 360, maxHeight: .infinity)
+                    if showsInspector {
+                        InspectorView(document: document)
+                            .frame(minWidth: 300, idealWidth: 320, maxWidth: 320, maxHeight: .infinity)
+                    }
                 }
 
                 if let progress = document.rectificationAutoProgress {
@@ -97,6 +86,7 @@ struct DocumentRootView: View {
             }
         }
         .navigationSplitViewStyle(.balanced)
+        .frame(minWidth: 880, minHeight: 500)
         .focusedSceneValue(
             \.documentExportCommands,
             DocumentExportCommands(
@@ -119,98 +109,21 @@ struct DocumentRootView: View {
                     importPDF()
                 }
 
-                if document.canvasMode == .source, document.project.pageCount > 0 {
-                    Button("Auto Extract", systemImage: "wand.and.stars", action: showAutoExtract)
-                        .labelStyle(.titleAndIcon)
-                        .disabled(document.isAutoEstimatingPageRectifications && !scoreExtractionWindow.isPresented)
-                        .help("Start here: optionally align scanned pages, choose instruments, and extract parts offline.")
-
-                    Button {
-                        document.previousPage()
-                    } label: {
-                        Image(systemName: "chevron.left")
-                    }
-                    .disabled(document.currentPageIndex == 0)
-
-                    Text("Page \(document.currentPageIndex + 1) of \(document.project.pageCount)")
-                        .monospacedDigit()
-
-                    Button {
-                        document.nextPage()
-                    } label: {
-                        Image(systemName: "chevron.right")
-                    }
-                    .disabled(document.currentPageIndex + 1 >= document.project.pageCount)
-
-                    Button("Find Staves", systemImage: "music.note.list") {
-                        document.setHeaderSelectionEditing(false)
-                        document.setPageRectificationEditing(false)
-                        showingStaffDetectionSheet = true
-                    }
-                    .disabled(document.project.parts.isEmpty || document.isAutoEstimatingPageRectifications)
-                    .help("Find editable staff bands on this page using offline image analysis. Create a part first.")
-
-
-
-                    Menu("Copy Bands") {
-                        Button("All Parts to Next Page") {
-                            document.copyCurrentPageBandsToNextPage()
-                        }
-                        .disabled(document.canCopyCurrentPageBandsToNextPage == false)
-
-                        Button("Selected Part to Next Page") {
-                            document.copySelectedPartBandsToNextPage()
-                        }
-                        .disabled(document.canCopySelectedPartBandsToNextPage == false)
-
-                        Divider()
-
-                        Button("All Parts to Remaining Pages") {
-                            document.copyCurrentPageBandsToRemainingPages()
-                        }
-                        .disabled(document.canCopyCurrentPageBandsToRemainingPages == false)
-
-                        Button("Selected Part to Remaining Pages") {
-                            document.copySelectedPartBandsToRemainingPages()
-                        }
-                        .disabled(document.canCopySelectedPartBandsToRemainingPages == false)
-                    }
-                    .disabled(
-                        document.canCopyCurrentPageBandsToNextPage == false &&
-                        document.canCopySelectedPartBandsToNextPage == false &&
-                        document.canCopyCurrentPageBandsToRemainingPages == false &&
-                        document.canCopySelectedPartBandsToRemainingPages == false
-                    )
-
-                    Button(document.zoomMode == .fitWidth ? "Fit Width" : "Fit Width") {
-                        document.zoomMode = .fitWidth
-                    }
-
-                    Button(document.zoomMode == .fitPage ? "Fit Page" : "Fit Page") {
-                        document.zoomMode = .fitPage
-                    }
-                }
-
                 Button(primaryExportTitle, systemImage: "square.and.arrow.up") {
                     performPrimaryExport()
                 }
                 .disabled(primaryExportDisabled)
                 .keyboardShortcut("e", modifiers: [.command, .shift])
 
-                Picker(
-                    "View",
-                    selection: Binding(
-                        get: { document.canvasMode },
-                        set: { document.canvasMode = $0 }
-                    )
-                ) {
-                    ForEach(CanvasMode.allCases) { mode in
-                        Text(mode.title).tag(mode)
-                    }
+                Button("Fit Window to Screen", systemImage: "arrow.up.left.and.arrow.down.right") {
+                    scoreExtractionWindow.toggleSourceWindowFit()
                 }
-                .pickerStyle(.segmented)
-                .frame(width: 180)
-                .disabled(document.pdfDocument == nil || document.isPickingInstrumentNames)
+                .help("Fill the available screen or restore the previous window size")
+
+                Button("Toggle Inspector", systemImage: "sidebar.right") {
+                    showsInspector.toggle()
+                }
+                .help(showsInspector ? "Hide Inspector" : "Show Inspector")
             }
         }
         .onAppear {
@@ -238,6 +151,132 @@ struct DocumentRootView: View {
                 dismissButton: .default(Text("OK"))
             )
         }
+    }
+
+    @ViewBuilder private var canvas: some View {
+        switch document.canvasMode {
+        case .source:
+            SourceCanvasView(
+                document: document,
+                onImportRequested: importPDF,
+                onImportDropped: importPDF(from:),
+                onNewPartRequested: {
+                    document.setHeaderSelectionEditing(false)
+                    document.setPageRectificationEditing(false)
+                    showingAddPartSheet = true
+                },
+                onAutoExtractRequested: showAutoExtract,
+                onFinishPickingInstrumentNames: scoreExtractionWindow.finishPickingNames
+            )
+        case .preview:
+            PartPreviewView(
+                document: document,
+                onExportRequested: exportSelectedPart,
+                onEditCombination: editCombination
+            )
+        }
+    }
+
+    // A native toolbar can move an entire group into overflow at laptop widths.
+    // Keep the mode picker and page navigation in the document instead.
+    private var scoreControls: some View {
+        HStack(spacing: 10) {
+            if document.canvasMode == .source, document.project.pageCount > 0 {
+                Button("Auto Extract", systemImage: "wand.and.stars", action: showAutoExtract)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(document.isAutoEstimatingPageRectifications && !scoreExtractionWindow.isPresented)
+                    .help("Align scanned pages, choose instruments and extract parts offline.")
+
+                HStack(spacing: 6) {
+                    Button("Previous Page", systemImage: "chevron.left") { document.previousPage() }
+                        .labelStyle(.iconOnly)
+                        .disabled(document.currentPageIndex == 0)
+                    Text("\(document.currentPageIndex + 1) / \(document.project.pageCount)")
+                        .monospacedDigit()
+                    Button("Next Page", systemImage: "chevron.right") { document.nextPage() }
+                        .labelStyle(.iconOnly)
+                        .disabled(document.currentPageIndex + 1 >= document.project.pageCount)
+                }
+                ViewThatFits(in: .horizontal) {
+                    HStack {
+                        bandTools
+                        zoomTools
+                    }.fixedSize()
+                    HStack {
+                        Menu("Tools") { bandTools }
+                        zoomTools
+                    }.fixedSize()
+                    Menu("Tools", systemImage: "ellipsis.circle") {
+                        zoomTools
+                        Divider()
+                        bandTools
+                    }.labelStyle(.iconOnly).fixedSize()
+                }
+            }
+            Spacer(minLength: 0)
+            Picker(
+                "View",
+                selection: Binding(
+                    get: { document.canvasMode },
+                    set: { document.canvasMode = $0 }
+                )
+            ) {
+                ForEach(CanvasMode.allCases) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 162)
+            .disabled(document.pdfDocument == nil || document.isPickingInstrumentNames)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+    }
+
+    @ViewBuilder private var zoomTools: some View {
+        Button("Fit Width") { document.zoomMode = .fitWidth }
+        Button("Fit Page") { document.zoomMode = .fitPage }
+    }
+
+    @ViewBuilder private var bandTools: some View {
+        Button("Find Staves", systemImage: "music.note.list") {
+            document.setHeaderSelectionEditing(false)
+            document.setPageRectificationEditing(false)
+            showingStaffDetectionSheet = true
+        }
+        .disabled(document.project.parts.isEmpty || document.isAutoEstimatingPageRectifications)
+        .help("Find editable staff bands on this page using offline image analysis. Create a part first.")
+
+        Menu("Copy Bands") {
+            Button("All Parts to Next Page") {
+                document.copyCurrentPageBandsToNextPage()
+            }
+            .disabled(document.canCopyCurrentPageBandsToNextPage == false)
+
+            Button("Selected Part to Next Page") {
+                document.copySelectedPartBandsToNextPage()
+            }
+            .disabled(document.canCopySelectedPartBandsToNextPage == false)
+
+            Divider()
+
+            Button("All Parts to Remaining Pages") {
+                document.copyCurrentPageBandsToRemainingPages()
+            }
+            .disabled(document.canCopyCurrentPageBandsToRemainingPages == false)
+
+            Button("Selected Part to Remaining Pages") {
+                document.copySelectedPartBandsToRemainingPages()
+            }
+            .disabled(document.canCopySelectedPartBandsToRemainingPages == false)
+        }
+        .disabled(
+            document.canCopyCurrentPageBandsToNextPage == false &&
+            document.canCopySelectedPartBandsToNextPage == false &&
+            document.canCopyCurrentPageBandsToRemainingPages == false &&
+            document.canCopySelectedPartBandsToRemainingPages == false
+        )
     }
 
     private func showAutoExtract() {

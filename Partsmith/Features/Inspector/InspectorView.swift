@@ -1,11 +1,147 @@
 import AppKit
 import SwiftUI
 
+/// Bind the printed value directly. Blanks remain nil in Preview and export.
+private func barNumberText(_ number: Int?, update: @escaping (Int?) -> Void) -> Binding<String> {
+    Binding(get: { number.map(String.init) ?? "" }, set: { text in
+        let string = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if string.isEmpty {
+            update(nil)
+        } else if let value = Int(string), (1...999).contains(value) {
+            update(value)
+        }
+    })
+}
+
+private struct BarNumberReview: View {
+    @ObservedObject var document: PartsmithDocument
+    let part: PartModel
+    let done: () -> Void
+    @State private var allParts = false
+    @FocusState private var focus: UUID?
+
+    var body: some View {
+        let scope = allParts ? nil : part.id
+        let rows = document.project.barNumberRows(partID: scope)
+        let pending = rows.filter { $0.contains { $0.barNumberMode != .manual } }.count
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Bar Numbers").font(.headline)
+                Spacer()
+                Button("Done", action: done)
+            }
+            Picker("Review scope", selection: $allParts) {
+                Text("Selected Part").tag(false)
+                Text("All Parts").tag(true)
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .onChange(of: allParts) { _, _ in focus = nil }
+            Text(allParts ? "All included instruments" : part.name)
+                .font(.subheadline.bold()).lineLimit(2)
+            Button("Set All Bar Numbers to Manual") {
+                document.setAllBarNumbersManual(partID: scope)
+            }
+            .disabled(pending == 0)
+            Text(allParts
+                ? "Edits replace numbers on every included staff in the system. Unidentified crops stay separate."
+                : "Only this part changes, across all pages. Other instruments keep their own numbers.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text("Tab or Return advances. Blank fields print nothing.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Divider()
+            ScrollViewReader { proxy in
+                ScrollView {
+                    // Keep all fields in the key-view loop so Tab works across page breaks.
+                    VStack(spacing: 4) {
+                        ForEach(Array(rows.enumerated()), id: \.element.firstID) { index, bands in
+                            row(bands, partID: scope) {
+                                focus = index + 1 < rows.count ? rows[index + 1].firstID : nil
+                            }
+                            .id(bands.firstID)
+                        }
+                    }
+                    .padding(3)
+                }
+                .onAppear {
+                    if let selected = rows.first(where: { $0.contains { $0.id == document.selectedBandID } }) {
+                        proxy.scrollTo(selected.firstID, anchor: .center)
+                    }
+                }
+                .onChange(of: focus) { _, id in
+                    guard let id, let row = rows.first(where: { $0.firstID == id }) else { return }
+                    proxy.scrollTo(id)
+                    document.revealBand(row.first(where: { $0.partID == part.id })?.id ?? id)
+                }
+            }
+            if rows.isEmpty {
+                Text("No included staves in this part.").foregroundStyle(.secondary)
+            }
+        }
+        .padding(14)
+        .background(Color(nsColor: .controlBackgroundColor))
+    }
+
+    private func row(_ bands: [BandModel], partID: UUID?, advance: @escaping () -> Void) -> some View {
+        let band = bands[0]
+        let values = Set(bands.map(\.displayedBarNumber))
+        let mixed = values.count > 1
+        let label = "Page \(band.pageIndex + 1) · " + (band.scoreSystemIndex.map { "System \($0 + 1)" }
+            ?? "Crop \(Int(band.topFraction * 100))%")
+        let selected = bands.contains { $0.id == document.selectedBandID }
+        return HStack {
+            Button {
+                focus = band.id
+                document.revealBand(bands.first(where: { $0.partID == part.id })?.id ?? band.id)
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(label).font(.subheadline.weight(.medium))
+                    if mixed {
+                        Text("Different values").foregroundStyle(.orange)
+                    } else if bands.contains(where: { $0.barNumberMode != .manual }) {
+                        Text(bands.allSatisfy { $0.barNumberMode == .hidden } ? "Hidden" : "Review")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .font(.caption)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .focusable(false)
+            TextField(mixed ? "Mixed" : "First bar", text: barNumberText(mixed ? nil : band.displayedBarNumber) {
+                document.setSystemBarNumber(band.id, value: $0, partID: partID)
+            })
+            .accessibilityLabel(label)
+            .frame(width: 78)
+            .focused($focus, equals: band.id)
+            .onSubmit(advance)
+        }
+        .padding(7)
+        .background(selected ? Color.accentColor.opacity(0.13) : Color(nsColor: .textBackgroundColor),
+                    in: RoundedRectangle(cornerRadius: 6))
+    }
+}
+
+private extension Array where Element == BandModel {
+    // Reviewed groups come from Dictionary(grouping:) and are never empty.
+    var firstID: UUID { self[0].id }
+}
+
 struct InspectorView: View {
     @ObservedObject var document: PartsmithDocument
     @State private var cropExpansionPoints = 6.0
+    @State private var reviewingBarNumbers = false
 
     var body: some View {
+        if reviewingBarNumbers, let part = document.selectedPart, document.selectedCombination == nil {
+            BarNumberReview(document: document, part: part) { reviewingBarNumbers = false }
+        } else {
+            inspector
+        }
+    }
+
+    private var inspector: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 headerSection
@@ -120,13 +256,23 @@ struct InspectorView: View {
                 )
             )
 
-            Toggle(
-                "Show Part Name In Header",
-                isOn: Binding(
+            if let group = document.selectedCombination {
+                Toggle("Show Combined Name in Header", isOn: Binding(
+                    get: { document.part(withID: group.id)?.layoutSettings.showPartNameLabel ?? false },
+                    set: { document.updateCombinedPartHeader(group.id, enabled: $0) }
+                ))
+                Toggle("Show Names Beside Staves", isOn: Binding(
+                    get: { document.project.combinedParts.first { $0.id == group.id }?.showInstrumentNames ?? false },
+                    set: { document.updateCombinedInstrumentNames(group.id, enabled: $0) }
+                ))
+                Text("These names apply only to this combined part. Printed names in the score stay in the crops.")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else {
+                Toggle("Show Part Name In Header", isOn: Binding(
                     get: { document.project.projectSettings.showPartNameInHeader },
                     set: { document.updateProjectShowPartNameInHeader($0) }
-                )
-            )
+                ))
+            }
         }
     }
 
@@ -563,13 +709,20 @@ struct InspectorView: View {
 
                         TextField(
                             "Bar number",
-                            value: manualBarNumberBinding(for: band.id),
-                            format: .number
+                            text: barNumberText(currentBand.barNumberValue) {
+                                document.updateBandBarNumberValue(band.id, value: $0)
+                            }
                         )
                         .frame(width: 90)
+                        .id(band.id)
                     }
 
-                    Text("Manual values are re-engraved in preview and export.")
+                    if currentBand.scoreSystemIndex != nil && !currentBand.excluded {
+                        Button("Apply to Whole System") { document.applyBarNumberToSystem(band.id) }
+                            .disabled(currentBand.displayedBarNumber == nil)
+                            .help("Replace bar numbers on every included part in this system. You can undo this in one step.")
+                    }
+                    Text("Use a number from this system or type your own. Leave it blank to skip printing a number.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 case .hidden:
@@ -577,6 +730,7 @@ struct InspectorView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+                reviewNumbersButton
             }
 
             Divider()
@@ -604,6 +758,7 @@ struct InspectorView: View {
                 .disabled(outputBands.isEmpty || document.pdfDocument == nil)
             }
 
+            if document.selectedBand == nil && !outputBands.isEmpty { reviewNumbersButton }
             Text("Bands now follow score order within the part. Click a row to jump to that band on the source page.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -794,11 +949,9 @@ struct InspectorView: View {
         return "Top \(topPercent)% • Bottom \(bottomPercent)%\(barDescription)\(restDescription)"
     }
 
-    private func manualBarNumberBinding(for bandID: UUID) -> Binding<Int> {
-        Binding(
-            get: { document.band(withID: bandID)?.barNumberValue ?? 1 },
-            set: { document.updateBandBarNumberValue(bandID, value: $0) }
-        )
+    private var reviewNumbersButton: some View {
+        Button("Review Bar Numbers…") { reviewingBarNumbers = true }
+            .help("Set up manual numbers across pages for the selected instrument or all parts.")
     }
 
     private func automaticBarNumberDescription(for band: BandModel) -> String {

@@ -58,6 +58,26 @@ struct ScorePageAnalysis: Codable, Equatable {
     var sharedHeadings: [ScoreSharedHeading]? = nil
     var sharedNavigation: [ScoreSharedNavigation]? = nil
     var sharedEndings: [ScoreSharedEnding]? = nil
+    /// Keep Out changes the staff sequence used for assignment, never the
+    /// evidence used to tell a neighbouring staff's ink from the target's.
+    var untrimmedStaves: [ScoreObservedStaff]? = nil
+
+    var detectedStaves: [ScoreObservedStaff] { untrimmedStaves ?? staves }
+    var keptOutStaffIDs: Set<Int> {
+        guard let untrimmedStaves else { return [] }
+        return Set(untrimmedStaves.map(\.id)).subtracting(staves.map(\.id))
+    }
+
+    /// Keep the source IDs and geometry in reading order. Never let a hole
+    /// masquerade as a system boundary or shift part identities across it.
+    func crossesKeepOut(_ ids: Set<Int>) -> Bool {
+        guard let untrimmedStaves, ids.count > 1 else { return false }
+        let ordered = untrimmedStaves.sorted { ($0.staffLineFractions.first ?? 0) < ($1.staffLineFractions.first ?? 0) }
+        guard let start = ordered.firstIndex(where: { ids.contains($0.id) }),
+              let end = ordered.lastIndex(where: { ids.contains($0.id) }) else { return false }
+        let skipped = keptOutStaffIDs
+        return ordered[start...end].contains { skipped.contains($0.id) }
+    }
 }
 
 struct ScoreSharedHeading: Codable, Equatable {
@@ -302,6 +322,7 @@ enum ScoreSystemAssignment {
         let ordered = page.staves.sorted { ($0.staffLineFractions.first ?? -1) < ($1.staffLineFractions.first ?? -1) }
         let positions = ordered.indices.filter { selected.contains(ordered[$0].id) }
         guard !selected.isEmpty, selected.count == candidateIDs.count,
+              !page.crossesKeepOut(selected),
               Set(ordered.map(\.id)).count == ordered.count,
               positions.count == selected.count,
               positions == Array(positions.first!...positions.last!),
@@ -531,6 +552,15 @@ enum ScoreExtractionPlanner {
             output.unresolvedReasons = ["The staff inventory contains invalid geometry."]
             return output
         }
+        if page.untrimmedStaves != nil {
+            for index in 0..<(ordered.count / stride) {
+                let system = ordered[(index * stride)..<((index + 1) * stride)]
+                if page.crossesKeepOut(Set(system.map(\.id))) {
+                    output.unresolvedReasons = ["A system would span a Keep Out area. Adjust the grey rows or assign the printed systems separately."]
+                    return output
+                }
+            }
+        }
         let spaces = ordered.map { ($0.staffLineFractions[4] - $0.staffLineFractions[0]) / 4 }
         if spaces.max()! > spaces.min()! * 1.75 {
             output.unresolvedReasons = ["Staff sizes vary substantially; review the system layout before assigning instruments."]
@@ -757,6 +787,10 @@ enum ScoreExtractionPlanner {
                 continue
             }
             let systemStaffIDs = Set(system.bands.filter { ($0.kind ?? "music") == "music" }.flatMap { $0.candidateIDs ?? [] })
+            if page.crossesKeepOut(systemStaffIDs) {
+                output.unresolvedReasons.append("System \(system.systemIndex + 1) spans a Keep Out area. Assign the printed systems separately.")
+                continue
+            }
             let systemStaves = page.staves.filter { systemStaffIDs.contains($0.id) }.sorted {
                 ($0.staffLineFractions.first ?? 0) < ($1.staffLineFractions.first ?? 0)
             }
@@ -966,7 +1000,7 @@ enum ScoreExtractionPlanner {
               components.allSatisfy({ component in
                   component.bounds.count == 4 && component.bounds.allSatisfy { $0.isFinite && $0 >= 0 && $0 <= 1 }
                     && component.bounds[0] < component.bounds[2] && component.bounds[1] < component.bounds[3]
-                    && component.staffIDs.allSatisfy { id in page.staves.contains { $0.id == id } }
+                    && component.staffIDs.allSatisfy { id in page.detectedStaves.contains { $0.id == id } }
               }) else {
             return CropBounds(rect: broad, warnings: ["Compact crop evidence is unavailable. Broad context retained; run Auto again and review the crop edges."])
         }
@@ -983,7 +1017,7 @@ enum ScoreExtractionPlanner {
         let seedBottom = max(last.bottomFraction,
             lastLine + max(part.hasLyrics == true ? 4 : 2.5, explicitBottom ?? 2.5) * space + skew)
         let ids = Set(staves.map(\.id))
-        let allStaves = page.staves.filter(validStaff)
+        let allStaves = page.detectedStaves.filter(validStaff)
         let staffLookup = Dictionary(allStaves.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         // This evidence is constant for the band. Detached marks can query it
         // many times while the envelope grows, so avoid scanning the whole
@@ -995,6 +1029,13 @@ enum ScoreExtractionPlanner {
         }
         // Profile cadence or reviewed assignments establish this boundary;
         // staff IDs and instrument names alone do not imply a new system.
+        // At a movement boundary the first omitted staff still provides
+        // competing ownership evidence for detached marks in the gap.
+        let nextStaff = page.untrimmedStaves == nil ? nil : allStaves.filter {
+            $0.staffLineFractions[0] > lastLine
+        }.min { $0.staffLineFractions[0] < $1.staffLineFractions[0] }
+        let followingSystemStaffID = nextStaff.flatMap { page.keptOutStaffIDs.contains($0.id) ? $0.id : nil }
+            ?? followingSystemStaffID
         let endsBeforeFollowingSystem = followingSystemStaffID.flatMap { staffLookup[$0] }
             .map { $0.staffLineFractions[0] > lastLine } ?? false
         // Lower annotation rows alone are not proof of a spillover: figures

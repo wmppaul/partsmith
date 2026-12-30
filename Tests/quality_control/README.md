@@ -1,5 +1,9 @@
 # Complete input corpus quality control
 
+## December 30 movement extraction and laptop layout
+
+The [Alpha 8 review](combined-names-release-2026-12-30/README.md) covers manual and automatic bar numbers, partial pages, a separate title page, narrow document windows and optional names on combined parts.
+
 ## December 30 combined parts
 
 The [Alpha 7 review](combined-parts-release-2026-12-30/README.md) checks combinations using Ave verum corpus, the opening of Mozart K. 488 and the complete 39-page Brahms quartet scan. It covers the checkbox editor, saved links, system matching, page turns and PDF export.

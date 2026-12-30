@@ -9,7 +9,9 @@ struct PartsmithApp: App {
         DocumentGroup(newDocument: { PartsmithDocument() }) { file in
             DocumentRootView(document: file.document)
         }
-        .defaultSize(width: 1600, height: 980)
+        .defaultSize(width: min(1440, (NSScreen.main?.visibleFrame.width ?? 1220) - 36),
+                     height: min(900, (NSScreen.main?.visibleFrame.height ?? 770) - 90))
+        .windowResizability(.contentMinSize)
         .commands {
             CommandGroup(after: .saveItem) {
                 Divider()

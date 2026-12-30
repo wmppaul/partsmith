@@ -393,7 +393,10 @@ enum PartPDFExporter {
         if let rect = placement.barNumberRect {
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+            let style = NSMutableParagraphStyle()
+            style.alignment = .right
             ("\(barNumber)" as NSString).draw(in: rect, withAttributes: [
+                .paragraphStyle: style,
                 .font: NSFont.systemFont(ofSize: 10, weight: .semibold),
                 .foregroundColor: NSColor.black
             ])

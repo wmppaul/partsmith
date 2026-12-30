@@ -269,8 +269,285 @@ enum ScoreDocumentTests {
         waitFor { completed }
         check(selectedReview?.analyses.map(\.pageIndex) == [2] && selectedReview?.suggestedSourceHeader == nil,
               "Selecting only a continuation page does not borrow a printed header from an unselected opening page")
+        let movement = PartsmithDocument(sourcePDFData: source)
+        movement.project.pageCount = document.project.pageCount
+        completed = false
+        selectedReview = nil
+        movement.detectScore(profile: profile, findSourceHeader: true, sourceHeaderPageIndex: 0, pageIndices: [1]) {
+            completed = true; selectedReview = $0
+        }
+        waitFor { completed }
+        guard var movementReview = selectedReview, let openingHeader = movementReview.suggestedSourceHeader else {
+            fatalError("The opening page must remain available as an explicit header for later movements")
+        }
+        movementReview.replan()
+        check(movementReview.analyses.map(\.pageIndex) == [1] && movementReview.plan.pages.map(\.pageIndex) == [1]
+              && movementReview.selectedPageIndices == [1] && movementReview.sourceHeaderPageIndex == 0
+              && openingHeader.pageIndex == 0,
+              "An explicit opening header survives replanning without adding opening-page music")
+        var wrongHeader = openingHeader
+        wrongHeader.pageIndex = 1
+        check(movement.addScoreParts(from: movementReview, sourceHeader: wrongHeader) == nil,
+              "An explicit header must match the reviewed header page")
+        check(movement.addScoreParts(from: movementReview, sourceHeader: openingHeader) == movementReview.plan.bands.count,
+              "A header outside the selected music pages can be added with the parts")
+        let movementPlan = try PartLayoutEngine.makePlan(project: movement.project,
+            pageBoundsProvider: { movement.pdfDocument?.page(at: $0)?.bounds(for: .mediaBox) },
+            partID: movement.project.parts[0].id)
+        check(movementPlan.headerPlacement?.sourcePageIndex == 0
+              && movementPlan.pages.flatMap(\.placements).allSatisfy { $0.sourcePageIndex == 1 },
+              "The layout uses page 1 for the printed header and only page 2 for music")
+        completed = false
+        selectedReview = nil
+        continuation.detectScore(profile: profile, findSourceHeader: true, sourceHeaderPageIndex: 0, pageIndices: [1]) {
+            completed = true; selectedReview = $0
+        }
+        waitFor { completed }
+        check(selectedReview?.sourceHeaderPageIndex == 0 && selectedReview?.suggestedSourceHeader == nil
+              && selectedReview?.analyses.map(\.pageIndex) == [1],
+              "A blank explicit header keeps the manual selection target and never falls back to another page")
+        completed = false
+        continuation.detectScore(profile: profile, findSourceHeader: true, sourceHeaderPageIndex: -1, pageIndices: [1]) {
+            completed = true; selectedReview = $0
+        }
+        check(completed && selectedReview == nil, "Out-of-range explicit header pages fail before analysis")
         print("Ave Verum opt-in header: page \(header.pageIndex + 1), top \(header.topFraction), bottom \(header.bottomFraction)")
     }
+    /// The independently reviewed Brahms map places Trio on page 17, system 2,
+    /// and Coda on page 18, system 4. Use both page boundaries, then repeat
+    /// with only the middle three systems of a single page.
+    static func checkMovementExtraction() throws {
+        let source = try Data(contentsOf: URL(fileURLWithPath:
+            "sample_scores/medium_skewed/05_brahms_string_quartet_no3_op67_imslp_09200.pdf"))
+        let profile = try JSONDecoder().decode(ScoreExtractionProfile.self,
+            from: Data(contentsOf: URL(fileURLWithPath: "Tests/full_scores/quartet-compact-profile.json")))
+        let output = URL(fileURLWithPath: ".build/movement-review")
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        for singlePage in [false, true] {
+            let document = PartsmithDocument(sourcePDFData: source)
+            document.project.pageCount = PDFDocument(data: source)!.pageCount
+            var completed = false
+            var detected: ScoreDetectionReview?
+            let pages: Set<Int> = singlePage ? [16] : [16, 17]
+            document.detectScore(profile: profile, findSourceHeader: true, sourceHeaderPageIndex: 0,
+                                 pageIndices: pages, copySharedDirections: true) {
+                detected = $0
+                completed = true
+            }
+            waitFor { completed }
+            guard var review = detected, let header = review.suggestedSourceHeader else {
+                fatalError("Missing Brahms analysis or page 1 title")
+            }
+            check(header.pageIndex == 0 && Set(review.analyses.map(\.pageIndex)) == pages,
+                  "The title page is independent of staff identification")
+            check(review.analyses.allSatisfy { $0.staves.count == 20 }, "Both boundary pages have five systems")
+            let original = review.plan
+            try review.setKeepOut(on: 16, staffIDs: Set(0..<4))
+            try review.setKeepOut(on: 16, staffIDs: [])
+            check(review.plan.bands == original.bands, "Restoring the first system restores all original crops and markings")
+            try review.setKeepOut(on: 16, staffIDs: singlePage ? Set(0..<4).union(16..<20) : Set(0..<4))
+            if !singlePage { try review.setKeepOut(on: 17, staffIDs: Set(12..<20)) }
+            review.replan()
+            let count = singlePage ? 3 : 7
+            check(review.plan.canApply && review.plan.bands.count == 4 * count,
+                  "Only complete intended systems are included")
+            for part in profile.parts {
+                let bands = review.plan.bands.filter { $0.partID == part.id }
+                let expected = original.bands.filter { band in
+                    guard band.partID == part.id, let id = band.candidateIDs.first else { return false }
+                    return band.pageIndex == 16 ? (4..<(singlePage ? 16 : 20)).contains(id) : id < 12
+                }
+                check(bands.map(\.candidateIDs) == expected.map(\.candidateIDs)
+                      && bands.map(\.pageIndex) == expected.map(\.pageIndex)
+                      && bands.allSatisfy { $0.generatedRest == nil },
+                      "Trimming preserves every instrument's original row identity without inserted silence")
+            }
+            check(document.addScoreParts(from: review, sourceHeader: header) == count * 4,
+                  "A reviewed movement can be accepted with its independent header")
+            let persisted = try JSONDecoder().decode(ProjectData.self, from: JSONEncoder().encode(document.project))
+            let reopened = PartsmithDocument(project: persisted, sourcePDFData: source)
+            for (index, part) in persisted.parts.enumerated() {
+                let result = try PartPDFExporter.renderResult(for: part.id, project: reopened.project, sourcePDFData: source)
+                let rows = result.renderPlan.pages.flatMap(\.placements)
+                check(result.renderPlan.headerPlacement?.sourcePageIndex == 0 && rows.count == count
+                      && Set(rows.map(\.sourcePageIndex)) == pages && PDFDocument(data: result.data) != nil,
+                      "Every reopened PDF contains the page 1 title and only the intended excerpt")
+                let prefix = singlePage ? "Middle" : "Trio"
+                try result.data.write(to: output.appendingPathComponent("\(prefix)-\(index + 1).pdf"))
+            }
+        }
+    }
+
+    static func checkManualNumbers(_ fixture: ProjectData, source: Data) throws {
+        var project = fixture
+        let first = fixture.bands(on: 0)
+        project.bands = (0..<8).map { index in
+            var band = first[index % 2]
+            band.id = UUID()
+            band.pageIndex = index / 6
+            band.sourceSystemIndex = (index % 6) / 2
+            band.topFraction = 0.1 + Double(index % 6) * 0.1
+            band.bottomFraction = band.topFraction + 0.1
+            return band
+        }
+        let ids = project.bands.map(\.id)
+        project.bands[3].barNumberMode = .automatic
+        project.bands[3].barNumberDetectionMethod = .ocr
+        project.bands[3].barNumberValue = 19
+        let doc = PartsmithDocument(project: project, sourcePDFData: source)
+        doc.updateBandBarNumberValue(ids[0], value: 7)
+        doc.updateBandBarNumberMode(ids[1], mode: .manual)
+        check(doc.project.bands[1].displayedBarNumber == 7, "The second staff inherits bar 7")
+        doc.updateBandBarNumberValue(ids[2], value: 13)
+        doc.updateBandBarNumberMode(ids[3], mode: .manual)
+        check(doc.project.bands[3].displayedBarNumber == 13 && doc.project.bands[3].barNumberDetectionMethod == nil,
+              "Manual prefers a confirmed 13 over a conflicting detected 19")
+        doc.updateBandBarNumberValue(ids[3], value: 14)
+        doc.updateBandBarNumberMode(ids[3], mode: .hidden)
+        doc.updateBandBarNumberMode(ids[3], mode: .manual)
+        check(doc.project.bands[3].displayedBarNumber == 14, "Restoring Manual preserves an individual correction")
+        for index in [4, 6] {
+            doc.updateBandBarNumberMode(ids[index], mode: .manual)
+            check(doc.project.bands[index].displayedBarNumber == 1, "No inheritance across systems or pages")
+        }
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        doc.undoManager = undo
+        let before = doc.project
+        undo.beginUndoGrouping()
+        doc.applyBarNumberToSystem(ids[2])
+        undo.endUndoGrouping()
+        check(doc.project.bands[3].displayedBarNumber == 13, "A deliberate system edit can replace a manual exception")
+        undo.undo()
+        check(doc.project.bands == before.bands, "One undo restores all prior system values and modes")
+        undo.redo()
+        let saved = try JSONEncoder().encode(doc.project)
+        let reopened = PartsmithDocument(project: try JSONDecoder().decode(ProjectData.self, from: saved), sourcePDFData: source)
+        check(reopened.project.bands[3].displayedBarNumber == 13, "Applied numbers survive saving and reopening")
+        reopened.updateBandBarNumberMode(ids[5], mode: .manual)
+        check(reopened.project.bands[5].displayedBarNumber == 1, "Reopened projects use only the current system")
+        for index in project.bands.indices { project.bands[index].sourceSystemIndex = nil }
+        let older = PartsmithDocument(project: project, sourcePDFData: source)
+        older.updateBandBarNumberValue(ids[1], value: 7)
+        older.updateBandBarNumberMode(ids[2], mode: .manual)
+        check(older.project.bands[2].displayedBarNumber == 1, "Touching unindexed systems split at a repeated part")
+        older.updateBandBarNumberValue(ids[2], value: 13)
+        older.updateBandBarNumberMode(ids[3], mode: .manual)
+        check(older.project.bands[3].displayedBarNumber == 13, "Older neighboring crops can inherit a correction")
+    }
+
+    static func checkAllManualNumbers(_ fixture: ProjectData, source: Data) throws {
+        var project = fixture
+        let top = fixture.parts[0].id, selected = fixture.parts[1].id
+        var third = fixture.parts[0]
+        third.id = UUID()
+        third.name = "Omitted instrument"
+        project.parts.append(third)
+        func row(_ part: UUID, _ page: Int, _ system: Int?, _ mode: BarNumberMode, _ number: Int? = nil,
+                 rest: Bool = false, excluded: Bool = false) -> BandModel {
+            var band = fixture.bands[0]
+            band.id = UUID()
+            band.partID = part
+            band.pageIndex = page
+            band.sourceSystemIndex = rest ? nil : system
+            band.topFraction = 0.04 + Double(system ?? 3) * 0.24 + (part == top ? 0 : part == selected ? 0.06 : 0.12)
+            band.bottomFraction = band.topFraction + 0.06
+            band.excluded = excluded
+            band.barNumberMode = mode
+            band.barNumberValue = number
+            band.barNumberConfidence = mode == .automatic ? 0.88 : nil
+            band.barNumberDetectionMethod = mode == .automatic ? .ocr : nil
+            if rest {
+                band.generatedRest = BandGeneratedRest(barCount: 5, startBarNumber: number,
+                    sourceSystemIndex: system!, joinWithPrevious: false)
+            }
+            return band
+        }
+        project.bands = [
+            row(top, 0, 0, .manual, 7), row(selected, 0, 0, .automatic, 19), row(third.id, 0, 0, .hidden, rest: true),
+            row(top, 0, 1, .manual, 13), row(selected, 0, 1, .manual, 14), row(third.id, 0, 1, .hidden),
+            row(top, 0, 2, .automatic, 21), row(selected, 0, 2, .automatic, 22), row(third.id, 0, 2, .hidden),
+            row(top, 0, nil, .manual, 29), row(selected, 0, nil, .hidden),
+            row(top, 1, 0, .hidden), row(selected, 1, 0, .hidden), row(third.id, 1, 0, .manual, 91, excluded: true),
+            row(top, 1, 1, .hidden), row(selected, 1, 1, .hidden), row(third.id, 1, 1, .manual, 38, rest: true),
+            row(top, 1, 2, .automatic, 43, excluded: true), row(selected, 1, 2, .hidden)
+        ]
+        let ids = project.bands.map(\.id)
+        let doc = PartsmithDocument(project: project, sourcePDFData: source)
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        doc.undoManager = undo
+        undo.beginUndoGrouping()
+        doc.setAllBarNumbersManual()
+        undo.endUndoGrouping()
+        let all = doc.project
+        check(all.bands.filter { !$0.excluded }.allSatisfy {
+            $0.barNumberMode == .manual && $0.barNumberConfidence == nil && $0.barNumberDetectionMethod == nil
+        }, "All included rows enter Manual and discard detection metadata")
+        check(all.bands[0...2].map(\.displayedBarNumber) == [7, 7, 7]
+              && all.bands[2].generatedRest?.startBarNumber == 7 && all.bands[2].generatedRest?.endBarNumber == 11,
+              "A unique manual number supersedes OCR and seeds a generated rest by its own system index")
+        check(all.bands[3...5].map(\.displayedBarNumber) == [13, 14, nil],
+              "Conflicting manual edits stay distinct without seeding the blank peer")
+        check(all.bands[6...8].map(\.displayedBarNumber) == [21, 22, nil],
+              "Conflicting automatic suggestions retain their own values without seeding the blank peer")
+        check(all.bands[9...12].map(\.displayedBarNumber) == [29, nil, nil, nil]
+              && all.bands[18].displayedBarNumber == nil,
+              "Unindexed neighbors, repeated system indices on another page and excluded rows never seed an unknown bar")
+        check(all.bands[14...16].map(\.displayedBarNumber) == [38, 38, 38],
+              "A manually numbered generated rest can supply the starting measure to printed staves")
+        check(all.bands.filter(\.excluded) == project.bands.filter(\.excluded), "Excluded manual and OCR rows are unchanged")
+        undo.undo()
+        check(doc.project == project, "One undo restores every prior number, mode and detection result")
+        undo.redo()
+        check(doc.project == all, "One redo restores bulk Manual including blank rows")
+
+        undo.beginUndoGrouping()
+        doc.setSystemBarNumber(ids[2], value: 9)
+        undo.endUndoGrouping()
+        let changed = doc.project
+        check(changed.bands.prefix(3).map(\.displayedBarNumber) == [9, 9, 9]
+              && changed.bands[2].generatedRest?.startBarNumber == 9
+              && changed.bands.dropFirst(3) == all.bands.dropFirst(3),
+              "Editing from a generated rest changes only its own page and system")
+        undo.beginUndoGrouping()
+        doc.setSystemBarNumber(ids[0], value: nil)
+        undo.endUndoGrouping()
+        check(doc.project.bands.prefix(3).allSatisfy { $0.barNumberMode == .manual && $0.barNumberValue == nil }
+              && doc.project.bands[2].generatedRest?.startBarNumber == nil
+              && doc.project.bands[2].generatedRest?.barCount == 5 && doc.project.bands[2].generatedRest?.joinWithPrevious == false,
+              "Clearing leaves editable Manual blanks without changing the rest duration or its join preference")
+        undo.undo()
+        check(doc.project == changed, "Undo restores a cleared whole-system number and rest start")
+        undo.redo()
+        let saved = try JSONEncoder().encode(doc.project)
+        let reopened = PartsmithDocument(project: try JSONDecoder().decode(ProjectData.self, from: saved), sourcePDFData: source)
+        check(reopened.project.bands == doc.project.bands, "Manual blanks, rest starts and exceptions survive save and reopen")
+        reopened.setSystemBarNumber(ids[10], value: 33)
+        check(reopened.project.bands[9...10].map(\.displayedBarNumber) == [29, 33],
+              "A hand-drawn crop changes alone even when it touches the neighboring part")
+        reopened.setSystemBarNumber(ids[12], value: 35)
+        check(reopened.project.bands[11...13].map(\.displayedBarNumber) == [35, 35, 91]
+              && reopened.project.bands[0].displayedBarNumber == nil, "System editing respects exclusions and page boundaries")
+
+        let single = PartsmithDocument(project: project, sourcePDFData: source)
+        single.setAllBarNumbersManual(partID: selected)
+        check(single.project.bands.filter { $0.partID != selected } == project.bands.filter { $0.partID != selected }
+              && single.project.bands[11].barNumberMode == .hidden,
+              "Setting one instrument to Manual leaves all other instruments and hidden upper staves unchanged")
+        let selectedRows = single.project.bands.filter { $0.partID == selected }
+        check(selectedRows.allSatisfy { $0.barNumberMode == .manual }
+              && selectedRows.map(\.displayedBarNumber) == [7, 14, 22, nil, nil, 38, nil],
+              "A single part borrows only from a trusted peer in the same indexed system and keeps its own corrections")
+        single.setSystemBarNumber(ids[12], value: 36, partID: selected)
+        check(single.project.bands[12].displayedBarNumber == 36 && single.project.bands[1].displayedBarNumber == 7
+              && single.project.bands[11] == project.bands[11] && single.project.bands[13] == project.bands[13],
+              "A scoped value leaves the hidden upper part, excluded part and other pages alone")
+        single.setSystemBarNumber(ids[15], value: nil, partID: selected)
+        check(single.project.bands[15].barNumberMode == .manual && single.project.bands[15].displayedBarNumber == nil
+              && single.project.bands[16] == project.bands[16], "A scoped clear leaves the peer's generated rest untouched")
+    }
+
     static func main() throws {
         let source = try Data(contentsOf: URL(fileURLWithPath: "Partsmith/Resources/Fixtures/SampleScoreFixture.pdf"))
         let profile = ScoreExtractionProfile(parts: [
@@ -384,6 +661,8 @@ enum ScoreDocumentTests {
         check(document.addScoreParts(from: review) == 4, "Reviewed Auto adds all instrument bands")
         undo.endUndoGrouping()
         let after = document.project
+        try checkManualNumbers(after, source: source)
+        try checkAllManualNumbers(after, source: source)
         check(after.parts.map(\.name) == profile.parts.map(\.name), "Native parts retain instrumentation order and reviewed names")
         check(after.bands.count == 4 && after.bands.allSatisfy { $0.exclusions.isEmpty && $0.editorialLabel.isEmpty && !$0.pageBreakBefore },
               "Automatic assignments have no cleanup masks, debug labels, or source-page breaks")
@@ -584,6 +863,7 @@ enum ScoreDocumentTests {
         // Apple Vision requires its local system service, so this integration
         // check is opt-in when running the compiled test binary outside a restricted sandbox.
         if CommandLine.arguments.contains("--source-header") { try checkRealSourceHeaderFlow() }
+        if CommandLine.arguments.contains("--movement") { try checkMovementExtraction() }
         print("PASS: \(checks) whole-score document assertions (background Auto, review gate, all-part apply, undo, persistence, production export, cancellation, stale guards)")
     }
 }

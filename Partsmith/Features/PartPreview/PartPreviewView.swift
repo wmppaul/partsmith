@@ -30,9 +30,10 @@ struct PartPreviewView: View {
                         }
                         Spacer()
                         if let group = document.selectedCombination {
-                            Button("Edit Combined Part…", systemImage: "pencil") {
+                            Button("Edit…", systemImage: "pencil") {
                                 onEditCombination(group)
                             }
+                            .help("Edit Combined Part")
                             .disabled(document.isPickingInstrumentNames)
                         }
                         Button("Export PDF", systemImage: "square.and.arrow.up", action: onExportRequested)

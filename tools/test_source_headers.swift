@@ -71,6 +71,13 @@ enum SourceHeaderTests {
                   "\(name) cancellation produces no suggestion")
             check(ScoreSourceHeaderDetector.detect(in: image, pageIndex: 0, staves: []) == nil,
                   "\(name) requires real music geometry; a cover alone does not become a score header")
+            if name == "ave" {
+                let titleOnly = image.cropping(to: CGRect(x: 0, y: 0, width: Double(image.width),
+                    height: candidate!.selection.bottomFraction * Double(image.height)).integral)!
+                let title = ScoreSourceHeaderDetector.detect(in: titleOnly, pageIndex: 0, allowTitlePage: true)
+                check(title?.recognizedLines.contains(where: { $0.contains("KV 618") }) == true,
+                      "An explicitly selected title page can supply the header without staves")
+            }
             if name == "trio" {
                 let document = PartsmithDocument(sourcePDFData: try Data(contentsOf: URL(fileURLWithPath: path)))
                 document.project.pageCount = pdf.pageCount

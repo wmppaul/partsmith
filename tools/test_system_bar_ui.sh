@@ -21,4 +21,4 @@ sources=()
 while IFS= read -r source; do sources+=("$source"); done < .build/system-bar-request-review/source-files.txt
 xcrun swiftc -Onone -whole-module-optimization -module-cache-path .build/ModuleCache \
   "${sources[@]}" tools/test_system_bar_ui.swift -o .build/system-bar-request-review/test-ui
-.build/system-bar-request-review/test-ui
+.build/system-bar-request-review/test-ui "$@"

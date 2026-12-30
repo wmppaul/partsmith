@@ -23,9 +23,9 @@ struct SourceCanvasView: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(document.sourceInstruction.title)
-                            .font(.headline)
+                            .font(.headline).lineLimit(2)
                         Text(document.sourceInstruction.body)
-                            .font(.subheadline)
+                            .font(.subheadline).lineLimit(3)
                             .foregroundStyle(.secondary)
                         RestAutoStatusView(document: document)
                     }
@@ -62,6 +62,7 @@ struct SourceCanvasView: View {
                               let pageBounds = document.sourceDisplayPageBoundsForCurrentPage()
                     {
                         RectifiedBandEditorRepresentable(
+                            reveal: SourceBandReveal(document),
                             image: rectifiedDisplayImage,
                             pageBounds: pageBounds,
                             pageIndex: document.currentPageIndex,
@@ -105,6 +106,7 @@ struct SourceCanvasView: View {
                         .id(document.bandEditorIdentity)
                     } else {
                         PDFBandEditorRepresentable(
+                            reveal: SourceBandReveal(document),
                             pdfDocument: sourceEditorDocument,
                             pageIndex: sourceEditorPageIndex,
                             bands: document.bands(on: document.currentPageIndex),
@@ -227,8 +229,12 @@ struct SourceCanvasView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
-                Button("Done — Back to Auto Extract", systemImage: "arrow.turn.up.left",
-                       action: onFinishPickingInstrumentNames)
+                Button(action: onFinishPickingInstrumentNames) {
+                    ViewThatFits(in: .horizontal) {
+                        Label("Done — Back to Auto Extract", systemImage: "arrow.turn.up.left").fixedSize()
+                        Text("Done").fixedSize()
+                    }
+                }
                     .buttonStyle(.borderedProminent).controlSize(.large)
                     .disabled(document.isRecognizingInstrumentName || document.instrumentNameDraft != nil)
                     .accessibilityIdentifier("finishInstrumentNamePicking")
@@ -438,7 +444,25 @@ private extension PageRectification {
     }
 }
 
+/// A one-shot Inspector action. Ordinary selection and drag updates never
+/// create a request, even if they change the highlighted staff.
+struct SourceBandReveal {
+    weak var document: PartsmithDocument?
+    let token: UUID
+    let bandID: UUID
+    let editorIdentity: String
+
+    init?(_ document: PartsmithDocument) {
+        guard let token = document.revealBandRequest, let bandID = document.selectedBandID else { return nil }
+        self.document = document
+        self.token = token
+        self.bandID = bandID
+        self.editorIdentity = document.bandEditorIdentity
+    }
+}
+
 struct PDFBandEditorRepresentable: NSViewRepresentable {
+    var reveal: SourceBandReveal? = nil
     var pdfDocument: PDFDocument
     var pageIndex: Int
     var bands: [BandModel]
@@ -485,10 +509,12 @@ struct PDFBandEditorRepresentable: NSViewRepresentable {
             onUpdateHeaderSelection: onUpdateHeaderSelection,
             onFinishHeaderSelection: onFinishHeaderSelection
         )
+        nsView.overlayView.scheduleReveal(reveal)
     }
 }
 
 struct RectifiedBandEditorRepresentable: NSViewRepresentable {
+    var reveal: SourceBandReveal? = nil
     var image: CGImage
     var pageBounds: CGRect
     var pageIndex: Int
@@ -539,6 +565,7 @@ struct RectifiedBandEditorRepresentable: NSViewRepresentable {
             onUpdateHeaderSelection: onUpdateHeaderSelection,
             onFinishHeaderSelection: onFinishHeaderSelection
         )
+        nsView.overlayView.scheduleReveal(reveal)
     }
 }
 
@@ -568,7 +595,7 @@ final class RectifiedBandEditorContainerView: NSView {
     private let scrollView = NSScrollView()
     private let documentView = NSView()
     private let imageView = NSImageView()
-    private let overlayView = BandOverlayView()
+    fileprivate let overlayView = BandOverlayView()
 
     private var currentZoomMode: ZoomMode = .fitWidth
     private var currentRenderIdentity: String?
@@ -802,7 +829,7 @@ final class PDFPageRectificationEditorContainerView: NSView {
         pdfView.displayMode = .singlePage
         pdfView.displayDirection = .vertical
         pdfView.displaysPageBreaks = true
-        pdfView.minScaleFactor = 0.25
+        pdfView.minScaleFactor = 0.01
         pdfView.maxScaleFactor = 8.0
 
         overlayView.translatesAutoresizingMaskIntoConstraints = false
@@ -1322,7 +1349,7 @@ private final class PageRectificationOverlayView: NSView {
 
 final class PDFBandEditorContainerView: NSView {
     private let pdfView = PDFView()
-    private let overlayView = BandOverlayView()
+    fileprivate let overlayView = BandOverlayView()
 
     private var currentZoomMode: ZoomMode = .fitWidth
     private var displayedPageIndex: Int?
@@ -1341,7 +1368,7 @@ final class PDFBandEditorContainerView: NSView {
         pdfView.displayMode = .singlePage
         pdfView.displayDirection = .vertical
         pdfView.displaysPageBreaks = true
-        pdfView.minScaleFactor = 0.25
+        pdfView.minScaleFactor = 0.01
         pdfView.maxScaleFactor = 8.0
 
         overlayView.translatesAutoresizingMaskIntoConstraints = false
@@ -2555,6 +2582,35 @@ private final class BandOverlayView: NSView {
 
     private func currentClipView() -> NSClipView? {
         viewportClipView ?? pdfView?.documentView?.enclosingScrollView?.contentView
+    }
+
+    private var pendingReveal: UUID?
+
+    func scheduleReveal(_ request: SourceBandReveal?) {
+        guard let request, pendingReveal != request.token else { return }
+        pendingReveal = request.token
+        // PDFKit finishes the page change and this editor restores its old
+        // viewport through the 50 ms refresh above. Scroll after both settle.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak self] in
+            guard let self, let document = request.document,
+                  document.revealBandRequest == request.token else { return }
+            document.revealBandRequest = nil
+            guard self.window != nil, self.dragState == nil, self.headerDragState == nil,
+                  document.bandEditorIdentity == request.editorIdentity,
+                  document.selectedBandID == request.bandID,
+                  let band = self.bands.first(where: { $0.id == request.bandID }),
+                  let frame = self.bandFrame(for: band), let clip = self.currentClipView(),
+                  let content = clip.documentView else { return }
+            // The PDF overlay is outside its scroll view. The rectified overlay
+            // scrolls with the page. Convert through AppKit for both, including
+            // flipped document coordinates and magnified PDF views.
+            let viewport = self.convert(clip.bounds, from: clip)
+            let width = min(frame.width + 16, viewport.width)
+            let height = min(frame.height + 32, viewport.height)
+            let target = CGRect(x: frame.minX - 8, y: frame.maxY + 24 - height, width: width, height: height)
+            content.scrollToVisible(self.convert(target, to: content).intersection(content.bounds))
+            self.needsDisplay = true
+        }
     }
 
     private func headerSelection(from dragState: HeaderSelectionDragState) -> SourceHeaderSelection {

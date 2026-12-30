@@ -31,7 +31,7 @@ struct StaffDetectionView: View {
                 HSplitView {
                     pagePreview(review)
                         .frame(minWidth: 380, maxWidth: .infinity, maxHeight: .infinity)
-                    selectionControls(review)
+                    ScrollView { selectionControls(review) }
                         .frame(minWidth: 340, idealWidth: 370, maxWidth: 400)
                 }
                 Text("Suggested crop edges can omit target notation. Check ledger notes, slurs, dynamics, lyrics, and shared tempo or rehearsal markings. After adding, use Expand Crop in the Inspector to keep more context, including neighboring notation when needed. Missed staves and changing instrument order require manual review. Existing overlapping bands are skipped.")
@@ -69,7 +69,7 @@ struct StaffDetectionView: View {
             }
         }
         .padding(20)
-        .frame(minWidth: 940, idealWidth: 1050, minHeight: 700, idealHeight: 800)
+        .frame(minWidth: 800, idealWidth: 960, minHeight: 500, idealHeight: 600)
         .onAppear {
             partID = document.selectedPartID ?? document.project.parts.first?.id
             runDetection()
@@ -147,27 +147,25 @@ struct StaffDetectionView: View {
                 Button("Select All") { selectedIDs = Set(review.result.candidates.map(\.id)) }
                 Button("Clear") { selectedIDs.removeAll() }
             }
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 7) {
-                    ForEach(review.result.candidates) { candidate in
-                        Toggle(isOn: Binding(
-                            get: { selectedIDs.contains(candidate.id) },
-                            set: { if $0 { selectedIDs.insert(candidate.id) } else { selectedIDs.remove(candidate.id) } }
-                        )) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Staff \(candidate.id + 1) · \(Int(candidate.confidence * 100))% line confidence")
-                                    .font(.callout)
-                                if !candidate.warnings.isEmpty {
-                                    Text(candidate.warnings.joined(separator: " "))
-                                        .font(.caption).foregroundStyle(.secondary)
-                                }
+            LazyVStack(alignment: .leading, spacing: 7) {
+                ForEach(review.result.candidates) { candidate in
+                    Toggle(isOn: Binding(
+                        get: { selectedIDs.contains(candidate.id) },
+                        set: { if $0 { selectedIDs.insert(candidate.id) } else { selectedIDs.remove(candidate.id) } }
+                    )) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Staff \(candidate.id + 1) · \(Int(candidate.confidence * 100))% line confidence")
+                                .font(.callout)
+                            if !candidate.warnings.isEmpty {
+                                Text(candidate.warnings.joined(separator: " "))
+                                    .font(.caption).foregroundStyle(.secondary)
                             }
                         }
-                        .toggleStyle(.checkbox)
-                        .padding(7)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(selectedIDs.contains(candidate.id) ? Color.accentColor.opacity(0.08) : .clear)
                     }
+                    .toggleStyle(.checkbox)
+                    .padding(7)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(selectedIDs.contains(candidate.id) ? Color.accentColor.opacity(0.08) : .clear)
                 }
             }
             if review.result.candidates.isEmpty {

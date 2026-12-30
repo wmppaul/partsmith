@@ -20,6 +20,9 @@ struct ScoreExtractionView: View {
     @State private var previewZoom = 1.0
     @State private var selectionAnchor: Int?
     @State private var staffSelectionDrag: ScoreStaffRangeSelection?
+    @State private var keepOutMode = false
+    @State private var keepOutPreview: Set<Int>?
+    @State private var keepOutHistory: [Int: [Set<Int>]] = [:]
     @State private var printedPartIDs = Set<String>()
     @State private var systemStaffCounts: [String: Int] = [:]
     @State private var systemFirstBar = ""
@@ -42,6 +45,7 @@ struct ScoreExtractionView: View {
     @State private var focusedCropID: String?
     @State private var errorMessage: String?
     @State private var findPrintedHeader = true
+    @State private var requestedHeaderPage: Int?
     @AppStorage("automaticallyCompressRestStrips") private var compressRests = true
     @AppStorage("copySharedDirectionsInAuto") private var copyDirections = true
     @State private var focusedDirectionPage: Int?
@@ -71,7 +75,7 @@ struct ScoreExtractionView: View {
 
     private var proposedHeader: SourceHeaderSelection? {
         guard let review, let header = review.suggestedSourceHeader,
-              review.excludedPageReasons[header.pageIndex] == nil else { return nil }
+              review.canUseHeader(on: header.pageIndex) else { return nil }
         return header
     }
     private var displayedHeader: SourceHeaderSelection? { document.headerSelection ?? proposedHeader }
@@ -224,7 +228,7 @@ struct ScoreExtractionView: View {
         .onReceive(document.$instrumentNamePick) { pick in
             if let pick { receiveInstrumentNamePick(pick) }
         }
-        .onChange(of: document.sourcePDFData) { invalidateSourceReview(); resetInputPages() }
+        .onChange(of: document.sourcePDFData) { requestedHeaderPage = nil; invalidateSourceReview(); resetInputPages() }
         .onChange(of: document.project.pageRectifications) { invalidateSourceReview(); refreshThumbnails() }
         .onChange(of: selectedPage) { oldPage, _ in
             lastSystemByPage[oldPage] = correctionSystem
@@ -440,8 +444,16 @@ struct ScoreExtractionView: View {
                 } else {
                     Toggle("Find the printed title and composer automatically", isOn: $findPrintedHeader)
                         .toggleStyle(.checkbox)
-                    Text("Auto finds a header above the first music system and shows a preview. The original score image will appear on the first page of each part.")
-                        .font(.caption).foregroundStyle(.secondary)
+                    if findPrintedHeader {
+                        Picker("Header page", selection: $requestedHeaderPage) {
+                            Text("Auto — First selected music page").tag(Int?.none)
+                            ForEach(0..<sourcePageCount, id: \.self) { page in
+                                Text("Page \(page + 1)").tag(Optional(page))
+                            }
+                        }.pickerStyle(.menu)
+                        Text("Choose any PDF page, even one outside the extraction range. Preview the title and composer before adding them to the first page of each part.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
                 Divider()
                 Toggle("Copy detected tempos, repeats and paired endings (experimental)", isOn: $copyDirections)
@@ -643,6 +655,10 @@ struct ScoreExtractionView: View {
                 Button { previewZoom = min(4, previewZoom * 1.25) } label: { Image(systemName: "plus.magnifyingglass") }
                     .accessibilityLabel("Zoom in")
             }.controlSize(.small)
+            if let page = currentAnalysis, !page.detectedStaves.isEmpty,
+               review.excludedPageReasons[selectedPage] == nil || page.staves.isEmpty {
+                keepOutControls(page)
+            }
             GeometryReader { geometry in
                 if let image = pageImage {
                     let aspect = Double(image.width) / Double(image.height)
@@ -665,12 +681,100 @@ struct ScoreExtractionView: View {
                 }
             }.background(Color(nsColor: .underPageBackgroundColor)).clipped()
             HStack {
-                Text(assigningSystems ? "Drag across the staves in one system. Click to adjust; Shift-click or Shift-drag adds staves." : "Zoom or choose Assign Instruments to change the staff layout.")
+                Text(keepOutMode ? "Click or drag across staves to skip them. Start on grey to restore." : assigningSystems ? "Drag across the staves in one system. Click to adjust; Shift-click or Shift-drag adds staves." : "Zoom or choose Assign Instruments to change the staff layout.")
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer(minLength: 0)
                 Button(assigningSystems ? "Crop Review" : "Assign Instruments") { toggleAssignmentMode() }
             }
         }
+    }
+
+    private func keepOutControls(_ page: ScorePageAnalysis) -> some View {
+        let rows = page.detectedStaves.sorted { ($0.staffLineFractions.first ?? 0) < ($1.staffLineFractions.first ?? 0) }
+        let excluded = keepOutPreview ?? page.keptOutStaffIDs
+        let included = rows.filter { !excluded.contains($0.id) }
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Button("Keep Out", systemImage: "minus.circle.fill") {
+                    keepOutMode.toggle()
+                    keepOutPreview = nil
+                    staffSelectionDrag = nil
+                }.buttonStyle(.bordered).foregroundStyle(keepOutMode ? Color.accentColor : .primary)
+                    .accessibilityIdentifier("keepOutMode")
+                    .accessibilityValue(keepOutMode ? "On" : "Off")
+                    .help("Click or drag across staves to skip them before Auto assigns instruments. Start on grey to restore.")
+                Text("\(included.count) of \(rows.count) staves kept")
+                    .font(.caption).foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                Button {
+                    guard let previous = keepOutHistory[selectedPage]?.last else { return }
+                    applyKeepOut(previous, on: selectedPage, undo: true)
+                } label: { Image(systemName: "arrow.uturn.backward") }
+                    .disabled(keepOutHistory[selectedPage]?.isEmpty != false)
+                    .accessibilityLabel("Undo Keep Out on this page").help("Undo Keep Out on this page")
+                Button("Reset") { applyKeepOut([], on: selectedPage) }
+                    .accessibilityIdentifier("resetKeepOut")
+                    .disabled(page.untrimmedStaves == nil)
+                    .help("Restore all staves and the assignments from before Keep Out on this page")
+            }
+            HStack(spacing: 6) {
+                Text("On this page").font(.caption)
+                ForEach([true, false], id: \.self) { start in
+                    let edge = start ? included.first : included.last
+                    let number = edge.map { String($0.id + 1) } ?? "–"
+                    Menu(start ? "Start: \(number)" : "End: \(number)") {
+                        ForEach(rows) { row in
+                            Button("Staff \(row.id + 1)") { setMovementEdge(row, start: start, on: page) }
+                        }
+                    }.frame(maxWidth: 100)
+                }
+                if keepOutMode {
+                    Button("Done") { keepOutMode = false }.buttonStyle(.link)
+                }
+            }
+        }.controlSize(.small).padding(6)
+            .background((keepOutMode ? Color.accentColor : Color.gray).opacity(0.09), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func setMovementEdge(_ staff: ScoreObservedStaff, start: Bool, on page: ScorePageAnalysis) {
+        let rows = page.detectedStaves.sorted { ($0.staffLineFractions.first ?? 0) < ($1.staffLineFractions.first ?? 0) }
+        guard let edge = rows.firstIndex(where: { $0.id == staff.id }) else { return }
+        let excluded = page.keptOutStaffIDs
+        let indices = rows.indices.filter { !excluded.contains(rows[$0].id) }
+        let first = indices.first ?? 0, last = indices.last ?? rows.count - 1
+        let lower = start ? edge : min(edge, first)
+        let upper = start ? max(edge, last) : edge
+        let skip = rows.indices.filter { index in
+            if index == edge { return false }
+            return index < lower || index > upper || (first...last).contains(index) && excluded.contains(rows[index].id)
+        }
+        applyKeepOut(Set(skip.map { rows[$0].id }), on: page.pageIndex)
+    }
+
+    private func applyKeepOut(_ excluded: Set<Int>, on pageIndex: Int, undo: Bool = false) {
+        guard pageIndex == selectedPage, var value = review, let page = currentAnalysis,
+              page.keptOutStaffIDs != excluded else { return }
+        do {
+            try value.setKeepOut(on: pageIndex, staffIDs: excluded)
+            if undo { _ = keepOutHistory[pageIndex]?.popLast() }
+            else { keepOutHistory[pageIndex, default: []].append(page.keptOutStaffIDs) }
+            review = value
+            cancelBarCountSuggestion()
+            barCountFieldContext = nil
+            lastSystemByPage[pageIndex] = 1
+            correctionSystem = 1
+            pendingTemplateSelection = nil
+            templateFocusBounds = nil
+            focusedCropID = nil
+            staffSelectionDrag = nil
+            selectionAnchor = nil
+            selectedStaves.removeAll()
+            systemFirstBar = ""
+            systemBarCount = ""
+            assignmentStatus = nil
+            updateHeaderPreview()
+            errorMessage = nil
+        } catch { errorMessage = error.localizedDescription }
     }
 
     private func scorePageOverlay(image: CGImage, width: Double, height: Double) -> some View {
@@ -707,10 +811,10 @@ struct ScoreExtractionView: View {
                     .offset(x: width * bounds[0], y: height * bounds[1])
                     .allowsHitTesting(false)
             }
-            ForEach(currentAnalysis?.staves ?? []) { staff in
-                staffSelectionRow(staff, width: width, height: height)
+            if let page = currentAnalysis {
+                keepOutRows(page, width: width, height: height)
             }
-            if assigningSystems, let selection = staffSelectionDrag {
+            if assigningSystems, !keepOutMode, let selection = staffSelectionDrag {
                 Rectangle().fill(Color.accentColor.opacity(0.10))
                     .overlay(Rectangle().stroke(Color.accentColor, style: StrokeStyle(lineWidth: 1.5, dash: [5, 3])))
                     .frame(width: max(1, selection.rect.width), height: max(1, selection.rect.height))
@@ -727,10 +831,40 @@ struct ScoreExtractionView: View {
                 }.frame(width: 1, height: height)
                     .offset(x: width / 2).allowsHitTesting(false)
             }
-        }.frame(width: width, height: height)
+        // The numbered staff buttons extend 24 pt past the left edge of the
+        // page. Pin the stack to the image origin instead of centering that
+        // overhang and clipping the first digit in Fit Page.
+        }.frame(width: width, height: height, alignment: .topLeading)
             .contentShape(ScoreStaffSelectionHitArea())
             .highPriorityGesture(staffRangeGesture(width: width, height: height, pageIndex: selectedPage),
-                                 including: assigningSystems ? .all : .subviews)
+                                 including: assigningSystems || keepOutMode ? .all : .subviews)
+    }
+
+    private func keepOutRows(_ page: ScorePageAnalysis, width: Double, height: Double) -> some View {
+        let rows = page.detectedStaves.sorted { ($0.staffLineFractions.first ?? 0) < ($1.staffLineFractions.first ?? 0) }
+        let excluded = keepOutPreview ?? page.keptOutStaffIDs
+        return ForEach(rows.indices, id: \.self) { index in
+            let staff = rows[index]
+            let skipped = excluded.contains(staff.id)
+            if skipped {
+                let top = index == 0 ? 0 : ((rows[index - 1].staffLineFractions.last ?? rows[index - 1].bottomFraction)
+                    + (staff.staffLineFractions.first ?? staff.topFraction)) / 2
+                let bottom = index == rows.count - 1 ? 1 : ((staff.staffLineFractions.last ?? staff.bottomFraction)
+                    + (rows[index + 1].staffLineFractions.first ?? rows[index + 1].topFraction)) / 2
+                Rectangle().fill(.gray.opacity(0.68))
+                    .frame(width: width, height: max(1, height * (bottom - top)))
+                    .offset(y: height * top).allowsHitTesting(false)
+            }
+            staffSelectionRow(staff, width: width, height: height, skipped: skipped)
+                .contextMenu {
+                    Button("Start Here") { setMovementEdge(staff, start: true, on: page) }
+                    Button("End Here") { setMovementEdge(staff, start: false, on: page) }
+                    Divider()
+                    Button(skipped ? "Restore Staff" : "Keep Out") {
+                        applyKeepOut(page.keptOutStaffIDs.symmetricDifference([staff.id]), on: page.pageIndex)
+                    }
+                }
+        }
     }
 
     private func staffRangeGesture(width: Double, height: Double, pageIndex: Int) -> some Gesture {
@@ -739,7 +873,16 @@ struct ScoreExtractionView: View {
         // movement leaves the existing staff buttons available for clicks.
         DragGesture(minimumDistance: 4, coordinateSpace: .local)
             .onChanged { value in
-                guard assigningSystems, selectedPage == pageIndex else { return }
+                guard assigningSystems || keepOutMode, selectedPage == pageIndex else { return }
+                if keepOutMode, let page = currentAnalysis {
+                    var drag = ScoreStaffRangeSelection(initialSelection: [], additive: false)
+                    drag.update(from: value.startLocation, to: value.location, pageSize: CGSize(width: width, height: height))
+                    let rows = page.detectedStaves
+                    let touched = drag.selectedIDs(staves: rows, pageHeight: height)
+                    let restore = drag.anchorID(staves: rows, pageHeight: height).map { page.keptOutStaffIDs.contains($0) } ?? false
+                    keepOutPreview = restore ? page.keptOutStaffIDs.subtracting(touched) : page.keptOutStaffIDs.union(touched)
+                    return
+                }
                 var selection = staffSelectionDrag ?? ScoreStaffRangeSelection(
                     initialSelection: selectedStaves,
                     additive: !NSEvent.modifierFlags.intersection([.shift, .command]).isEmpty)
@@ -752,19 +895,28 @@ struct ScoreExtractionView: View {
                 assignmentStatus = nil
             }
             .onEnded { _ in
+                if keepOutMode {
+                    if let ids = keepOutPreview { applyKeepOut(ids, on: pageIndex) }
+                    keepOutPreview = nil
+                    return
+                }
                 guard assigningSystems, selectedPage == pageIndex else { return }
                 staffSelectionDrag = nil
                 staffSelectionDidChange()
             }
     }
 
-    private func staffSelectionRow(_ staff: ScoreObservedStaff, width: Double, height: Double) -> some View {
+    private func staffSelectionRow(_ staff: ScoreObservedStaff, width: Double, height: Double, skipped: Bool) -> some View {
         let rowBounds = ScoreStaffRangeSelection.rowBounds(staff, pageHeight: height)
         let selected = selectedStaves.contains(staff.id)
         let assignment = staffAssignment(staff.id)
-        let color = selected ? Color.orange : assignment.map { bandColor($0.partID) } ?? Color.blue
+        let color = skipped ? Color.gray : selected ? Color.orange : assignment.map { bandColor($0.partID) } ?? Color.blue
         let rowHeight = rowBounds.upperBound - rowBounds.lowerBound
-        return Button { toggleStaff(staff.id) } label: {
+        return Button {
+            if keepOutMode, let page = currentAnalysis {
+                applyKeepOut(page.keptOutStaffIDs.symmetricDifference([staff.id]), on: page.pageIndex)
+            } else if !skipped { toggleStaff(staff.id) }
+        } label: {
             HStack(spacing: 0) {
                 Text("\(staff.id + 1)").font(.caption2.bold()).foregroundStyle(.white)
                     .frame(width: 24, height: 20).background(color, in: Capsule())
@@ -776,8 +928,8 @@ struct ScoreExtractionView: View {
             .frame(width: width + 24, height: rowHeight)
             .offset(x: -24, y: rowBounds.lowerBound)
             .accessibilityLabel("Staff \(staff.id + 1), page \(selectedPage + 1)" + (assignment.map { ", \(partName($0.partID)), system \($0.system + 1)" } ?? ", unassigned"))
-            .accessibilityValue(selected ? "Selected" : "Not selected")
-            .help(assignment.map { "\(partName($0.partID)) · \(systemLabel($0.system)). Click to select." } ?? "Page \(selectedPage + 1). Click to select this staff")
+            .accessibilityValue(skipped ? "Kept out" : selected ? "Selected" : "Not selected")
+            .help(skipped ? "Skipped. Use Keep Out to restore this staff." : keepOutMode ? "Click or drag to skip this staff." : assignment.map { "\(partName($0.partID)) · \(systemLabel($0.system)). Click to select." } ?? "Page \(selectedPage + 1). Click to select this staff")
     }
 
     private func staffAssignment(_ id: Int) -> (partID: String, system: Int)? {
@@ -793,6 +945,8 @@ struct ScoreExtractionView: View {
     }
 
     private func toggleAssignmentMode() {
+        keepOutMode = false
+        keepOutPreview = nil
         cancelBarCountSuggestion()
         staffSelectionDrag = nil
         assigningSystems.toggle()
@@ -1111,7 +1265,11 @@ struct ScoreExtractionView: View {
                 }
                 if let excluded = review.excludedPageReasons[selectedPage] {
                     Text("Excluded: \(excluded)").foregroundStyle(.secondary)
-                    Button("Restore Page") { changeReview { $0.restoreExcludedPage(selectedPage) } }
+                    Button("Restore Page") {
+                        if currentAnalysis?.untrimmedStaves != nil && currentAnalysis?.staves.isEmpty == true {
+                            applyKeepOut([], on: selectedPage)
+                        } else { changeReview { $0.restoreExcludedPage(selectedPage) } }
+                    }
                 }
                 ForEach(currentPlan?.unresolvedReasons ?? [], id: \.self) { Text($0).font(.callout).foregroundStyle(.orange) }
                 if currentAnalysis?.staves.isEmpty == true && review.excludedPageReasons[selectedPage] == nil {
@@ -1240,7 +1398,11 @@ struct ScoreExtractionView: View {
                     Button("Adjust on Score") { editHeaderOnScore() }
                 }
             } else {
-                Text("No printed header found").font(.subheadline.bold())
+                if let page = review?.sourceHeaderPageIndex {
+                    Text("No printed header found on page \(page + 1)").font(.subheadline.bold())
+                } else {
+                    Text("No printed header found").font(.subheadline.bold())
+                }
                 Button("Select Header on Score") { editHeaderOnScore() }
             }
         }.padding(10).background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
@@ -1277,7 +1439,8 @@ struct ScoreExtractionView: View {
                 leftFraction: header.leftFraction, rightFraction: header.rightFraction)
         }
         if document.headerSelection == nil {
-            document.currentPageIndex = review?.analyses.first(where: { !$0.staves.isEmpty })?.pageIndex ?? 0
+            document.currentPageIndex = review?.sourceHeaderPageIndex
+                ?? review?.analyses.first(where: { !$0.staves.isEmpty })?.pageIndex ?? inputPages.min() ?? 0
         }
         activatePrintedHeader()
         document.setHeaderSelectionEditing(true)
@@ -1382,10 +1545,13 @@ struct ScoreExtractionView: View {
         correctionPart = profile.parts.first?.id ?? ""
         document.saveScoreProfile(profile)
         document.detectScore(profile: profile, findSourceHeader: findPrintedHeader && document.headerSelection == nil,
+                             sourceHeaderPageIndex: requestedHeaderPage,
                              pageIndices: inputPages,
                              copySharedDirections: copyDirections && profile.requiresSystemAssignment != true) { result in
             guard let result else { errorMessage = "The source or rectification changed. Run Auto again."; return }
             review = result
+            keepOutHistory = [:]
+            keepOutMode = false
             lastSystemByPage = [:]
             systemStaffCounts = [:]
             if profile.requiresSystemAssignment == true {
@@ -1403,6 +1569,7 @@ struct ScoreExtractionView: View {
     }
 
     private func updatePageImage() {
+        keepOutPreview = nil
         cancelBarCountSuggestion()
         barCountFieldContext = nil
         staffSelectionDrag = nil

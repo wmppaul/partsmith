@@ -1,14 +1,16 @@
 # Partsmith macOS builds
 
-[Download Partsmith Alpha 7 for Mac](https://raw.githubusercontent.com/wmppaul/partsmith/v0.1.0-alpha.7/artifacts/macos/Partsmith-extraction-preview-macos.zip) · [Checksum](../../docs/releases/v0.1.0-alpha.7.json) · [Release notes](../../docs/releases/v0.1.0-alpha.7.md)
+[Download Partsmith Alpha 8 for Mac](https://raw.githubusercontent.com/wmppaul/partsmith/v0.1.0-alpha.8/artifacts/macos/Partsmith-extraction-preview-macos.zip) · [Checksum](../../docs/releases/v0.1.0-alpha.8.json) · [Release notes](../../docs/releases/v0.1.0-alpha.8.md)
 
-Unzip and open `Partsmith.app`. **About Partsmith** shows version 0.1.0, build 7.
+Unzip and open `Partsmith.app`. **About Partsmith** shows version 0.1.0, build 8.
 
 Requires macOS 14 or later, on Apple Silicon or Intel. The app is ad hoc signed and not notarized. If macOS blocks opening it, attempt to launch it and then use **System Settings → Privacy & Security → Open Anyway**.
 
 ## Start with Auto Extract
 
 Follow the [Getting Started guide](../../README.md#getting-started-with-auto-extract). Import a PDF, open the magic wand, select the input pages, optionally deskew, and select the instrument names. Click printed names; for an unnamed staff, drag a box beside it and type a name in the bar below the score. Choose the staff count and **Add Instrument**, then continue selecting. **Done — Back to Auto Extract** returns to setup. Check the instrumentation, run **Auto**, then choose **Add Parts**. Blank pages are skipped without requiring an acknowledgement.
+
+To [extract one movement](../../docs/advanced-workflows.md#extract-one-movement), set **Header page** independently of the music pages. After Auto, drag **Keep Out** across the staves you want to skip on each boundary page.
 
 For changing instrumentation, enable **Instrument layout changes between systems** before Auto. In the enlarged assignment view, drag across one system's staves and check the printed instruments. Click to adjust; Shift-click or Shift-drag adds staves. **Page N · System N** identifies the current assignment. **Bars in system** suggests an editable count from corroborating printed barlines where possible. Single-staff, disconnected or ambiguous systems remain manual. Verify pickups, split measures and silence before assigning counted rests to omitted instruments. Revisiting a saved system or page restores its count, first bar, instruments and selected staves.
 
@@ -20,6 +22,7 @@ Choose [**Combine Parts…**](../../docs/advanced-workflows.md#combine-instrumen
 
 ## Review and build provenance
 
+- [Movement extraction and laptop layout review](../../Tests/quality_control/combined-names-release-2026-12-30/README.md)
 - [Combined parts release review](../../Tests/quality_control/combined-parts-release-2026-12-30/README.md)
 - [Name-entry release review](../../Tests/quality_control/manual-name-release-2026-10-05/README.md)
 - [Rest compression release review](../../Tests/quality_control/mozart-rest-release-2026-10-04/README.md)

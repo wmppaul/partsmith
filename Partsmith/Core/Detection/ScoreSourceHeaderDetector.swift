@@ -21,14 +21,25 @@ enum ScoreSourceHeaderDetector {
     /// the staff geometry already found during score extraction.
     static func detect(in image: CGImage, pageIndex: Int,
                        staves: [ScoreObservedStaff]? = nil,
+                       allowTitlePage: Bool = false,
                        isCancelled: () -> Bool = { false }) -> ScoreSourceHeaderCandidate? {
         guard pageIndex >= 0, image.width > 0, image.height > 0, !isCancelled() else { return nil }
         let observed = staves ?? StaffBandDetector.detect(in: image, isCancelled: isCancelled)
             .candidates.map(ScoreObservedStaff.init)
-        guard !isCancelled(), let first = observed.min(by: { ($0.staffLineFractions.first ?? 1) < ($1.staffLineFractions.first ?? 1) }),
-              let firstLine = first.staffLineFractions.first, firstLine.isFinite,
-              firstLine > 0.025, firstLine < 0.8 else { return nil }
-        let height = min(image.height, max(1, Int((firstLine * Double(image.height)).rounded(.down))))
+        guard !isCancelled() else { return nil }
+        let first = observed.min(by: { ($0.staffLineFractions.first ?? 1) < ($1.staffLineFractions.first ?? 1) })
+        let searchBottom: Double
+        if let first {
+            guard let firstLine = first.staffLineFractions.first, firstLine.isFinite,
+                  firstLine > 0.025, firstLine < 0.8 else { return nil }
+            searchBottom = firstLine
+        } else {
+            // Only search a page without music when the user picked it explicitly.
+            // Leave room for publisher details and other footer text on covers.
+            guard allowTitlePage else { return nil }
+            searchBottom = 0.75
+        }
+        let height = min(image.height, max(1, Int((searchBottom * Double(image.height)).rounded(.down))))
         guard let headerImage = image.cropping(to: CGRect(x: 0, y: 0, width: image.width, height: height)) else { return nil }
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
@@ -49,8 +60,11 @@ enum ScoreSourceHeaderDetector {
                                width: rect.width, height: rect.height * fraction),
                 confidence: result.confidence)
         }
-        return select(from: lines, firstStaff: first, pageIndex: pageIndex,
-                      imageSize: CGSize(width: image.width, height: image.height))
+        let imageSize = CGSize(width: image.width, height: image.height)
+        if let first {
+            return select(from: lines, firstStaff: first, pageIndex: pageIndex, imageSize: imageSize)
+        }
+        return select(from: lines, pageIndex: pageIndex, imageSize: imageSize, safeBottom: searchBottom, space: 0.006)
     }
 
     /// Kept separate from Vision so layout decisions can be exercised with
@@ -63,7 +77,11 @@ enum ScoreSourceHeaderDetector {
         let staffTop = firstStaff.staffLineFractions[0]
         let space = (firstStaff.staffLineFractions[4] - staffTop) / 4
         guard staffTop > 0, staffTop < 1, space > 0, space < 0.04 else { return nil }
-        let safeBottom = staffTop - space * 2.2
+        return select(from: lines, pageIndex: pageIndex, imageSize: imageSize, safeBottom: staffTop - space * 2.2, space: space)
+    }
+
+    private static func select(from lines: [TextLine], pageIndex: Int, imageSize: CGSize,
+                               safeBottom: Double, space: Double) -> ScoreSourceHeaderCandidate? {
         let valid = lines.filter { line in
             let r = line.bounds
             return line.confidence.isFinite && line.confidence >= 0.25 && !r.isEmpty && !r.isNull

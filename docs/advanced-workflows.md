@@ -1,8 +1,25 @@
 # Advanced Partsmith workflows
 
-Start with the illustrated [Getting Started guide](getting-started.md) for opening a score, running Auto Extract and exporting your first parts. These instructions describe the downloadable Alpha 7 app.
+Start with the illustrated [Getting Started guide](getting-started.md) for opening a score, running Auto Extract and exporting your first parts. These instructions describe the downloadable Alpha 8 app.
 
 Partsmith preserves the source's printed notation. Before using a part in rehearsal or performance, compare its pages with the full score: check the instrument, every measure, notes, lyrics and directions. Clean-looking crops alone do not establish a complete part.
+
+## Extract one movement
+
+Suppose the movement starts partway down page 6 and ends halfway through page 9. The title and composer are on page 1.
+
+1. In **Auto Extract → Selected Pages**, choose pages 6–9. Leave page 1 out. Use the PDF page numbers shown in Partsmith.
+2. Set up the instruments in the order they appear in the movement. Pick the printed names on the score or enter them yourself.
+3. Under **Printed score header**, enable **Find the printed title and composer automatically**. Choose **Header page → Page 1**. If the project already has a header, Partsmith keeps it. Use **Adjust Header on Score** to edit that selection.
+4. Run **Auto**. On page 6, turn on **Keep Out** and drag from the first unwanted staff through the last staff of the preceding movement. The skipped rows turn grey across the page. On page 9, grey out the staves below the movement. Both cuts can be on the same page.
+5. To make an exact cut, use **Start** and **End** to choose the first and last numbered staves to **keep**. For example, if the first system has four unwanted staves, set **Start** to 5. Click a grey staff in **Keep Out** or drag from grey to restore rows. The undo arrow reverses the last change on that page. **Reset** restores that page’s original staves.
+6. Check the surviving systems and title preview, then choose **Add Parts**. Use **Adjust on Score** to remove an unwanted movement subtitle from the header crop. If detection misses the header, use **Select Header on Score**. In Preview, inspect the first and last systems of each part.
+
+![Keep Out in Auto Extract review. Grey rows 1–6 are skipped. Start is 7 and End is 18, leaving twelve staves to assign.](images/keep-out.png)
+
+Keep Out applies across all instruments in the review. Skipped music contributes no systems or counted rests. The original PDF stays intact. **Reset** also restores the assignments the page had before the first cut. Check any first and second endings near a cut. Partsmith can omit both copied markings if their system numbers change.
+
+For a player who is silent during music you want to keep, use [Assign Instruments](#scores-that-hide-silent-instruments). If a movement starts inside a measure or halfway along a staff, this tool cannot split the line horizontally.
 
 ## Add unnamed or repeated instruments
 
@@ -90,9 +107,40 @@ Sliders update the Preview after you release them. Large PDFs can take time to r
 
 For a movement or a better turn, click its first system and enable **Start on New Page** under **Selected Band**. An **Editorial Label** can add a movement title or a clearly transcribed direction above that system. Inspect the page before and after each turn for a usable resting opportunity.
 
+## Show system-start bar numbers
+
+### Number a whole part
+
+1. Select an instrument and a staff. In the Inspector, under **Bar Number**, click **Review Bar Numbers…**.
+2. Keep **Selected Part** to number one instrument across all pages. This is useful when the top staff already has printed numbers. Choose **All Parts** to edit the included staves of each identified system together.
+3. Click **Set All Bar Numbers to Manual**. This keeps existing manual entries, uses matching manual numbers where possible, and leaves unknowns blank. Check any numbers carried over from Auto. **Mixed** means the staves have different entries. Type a number to replace them together or leave the row alone to preserve those differences.
+4. Enter the first bar of each system, for example **7**, **13**, **19**. Tab or Return moves to the next field and shows that staff on the source page. Clear the field to leave the original music without an added number. Click **Done** to return to the Inspector.
+
+| Selected Part | All Parts |
+| --- | --- |
+| <img src="images/bar-review-selected.png" width="300" alt="Alto with example numbers on two pages and the next field ready for entry."> | <img src="images/bar-review-all.png" width="300" alt="All Parts shows Mixed on the two systems where instruments have different entries."> |
+
+Preview and PDF export use a shared right-aligned number column. New detections place each number beside the staff center. Older or hand-drawn crops use the crop center. If you enlarge a single part beyond its available width, Partsmith can put the numbers above the music throughout that part.
+
+### Correct one system
+
+During **Assign a System**, enter **First bar** to print that number on the assigned parts, then click **Assign System**. For example, a system that starts at bar 37 and spans six measures takes **First bar** 37 and **Bars in system** 6. The second field determines the duration of inserted rests. Check the next system yourself, especially around pickups, repeats and split measures.
+
+After **Add Parts**, select an individual band and find **Bar Number** in the Inspector.
+
+- **Auto** looks for a printed number at the start of the system. Check its confidence and use **Refresh Auto Detection** to retry. **Output Order → Refresh Auto** refreshes bands already set to Auto for that part.
+- **Manual** prints the value you enter in Preview and the exported PDF. When another staff in this system already has a manual value, Partsmith offers it here. A staff with its own hidden manual edit keeps that edit when you switch back.
+- **Hidden** leaves off the added number. This is the default for Auto Extract bands without an assigned first bar. Numbers already printed inside the source crop remain visible.
+
+For example, if Auto reads 19 where the score says 13, select **Violini → Bar Number → Manual** and enter **13**. Select the Viola staff in the same system and choose **Manual**. It starts at **13** and you can edit it independently.
+
+To set every included part at once, click **Apply to Whole System** after entering 13. This replaces other manual values in that system, including the start numbers of inserted rests. One **Undo** restores the earlier settings. This button appears on included bands with a known system from Auto Extract. For older or hand-drawn crops, check each prefilled number because Partsmith estimates which neighboring staves belong together.
+
+Inserted rests support Manual and Hidden. Start each new system with its own number. Partsmith does not generate a continuous bar sequence for an entire movement.
+
 ## Printed title and shared directions
 
-Leave **Find the printed title and composer automatically** enabled in Auto setup to suggest a header above the first music system. Check its preview before **Add Parts**. Use **Adjust on Score** to resize the selection, or turn off **Use Printed Header**. If no header is found, choose **Select Header on Score**.
+Leave **Find the printed title and composer automatically** enabled in Auto setup to suggest a header above the first music system. **Header page** also accepts a separate cover or earlier music page. Check its preview before **Add Parts**. Use **Adjust on Score** to resize the selection, or turn off **Use Printed Header**. If no header is found, choose **Select Header on Score**.
 
 After extraction, the Inspector's **Header → Source Header → Edit** lets you select the printed header manually. Drag the rectangle or its corner handles and choose **Save**. The selection is shared by the parts. Choose **Typed** for an editable title and subtitle instead; **Show Title Block** and **Show Part Name In Header** control their visibility.
 
@@ -125,7 +173,9 @@ Use this for a rehearsal part with two or more instruments reading the same meas
 
 <img src="images/combine-parts.png" alt="Combine Parts with Soprano and Basso ed Organo checked and a suggested name" width="510">
 
-Select an entry under **Combined Parts** and choose **Edit Combined Part…** to change its name or players. To adjust the music, open the original instrument and edit its crop. Every combination that uses it updates too. To change spacing for just the combination, turn on **Customize This Part** in its Inspector. Deleting a combined part leaves the instruments intact.
+New combinations start without added instrument names or a combined name above the music. To enable either, select the combination and use **Inspector → Header → Show Names Beside Staves** or **Show Combined Name in Header**. The combination name still identifies the sidebar entry and PDF file. Names printed in the original score remain in the crops.
+
+Select an entry under **Combined Parts** and choose **Edit…** in Preview to change its name or players. To adjust the music, open the original instrument and edit its crop. Every combination that uses it updates too. To change spacing for just the combination, turn on **Customize This Part** in its Inspector. Deleting a combined part leaves the instruments intact.
 
 Partsmith keeps each group together at page turns. Any member's explicit page break starts a new page for the group. A long piano rest is shown one system at a time so the pianist can follow another player's entries. The individual piano part can still join those rests.
 

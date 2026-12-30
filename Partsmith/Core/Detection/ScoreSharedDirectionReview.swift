@@ -173,6 +173,24 @@ extension ScoreDetectionReview {
             if !directionIssues.contains(issue) { directionIssues.append(issue) }
         }
     }
+    /// A Keep Out stroke can remove half a paired ending, or change one
+    /// member's system number. Suppress only those pairs in the planning copy.
+    /// The original page evidence, including the other half, survives Reset.
+    func planningWithoutCutEndings() -> Self {
+        let cut = Set(analyses.flatMap { page in
+            (page.sharedEndings ?? []).filter { ending in
+                ending.members.contains { member in
+                    guard let snapshot = beforeMovementTrim[member.sourcePageIndex] else { return false }
+                    return snapshot.retainedSystems[member.anchorStaffID] != member.sourceSystemIndex
+                }
+            }.map(\.pairID)
+        })
+        guard !cut.isEmpty else { return self }
+        var result = self
+        result.invalidateLinkedEndings(pairIDs: cut, except: -1)
+        return result
+    }
+
     /// Only linked ending copies are invalidated on the other source pages.
     /// Their independent headings/navigation/destinations retain their identity.
     private mutating func invalidateLinkedEndings(pairIDs: Set<String>, except pageIndex: Int) {

@@ -105,6 +105,58 @@ import SwiftUI
             .map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: "\n") + "\n"
         try axText.write(to: output.appendingPathComponent(name + "-accessibility.txt"), atomically: true, encoding: .utf8)
     }
+    static func movementReview(_ host: NSView, _ window: NSWindow, _ document: PartsmithDocument) throws {
+        // The score starts on page 2. Page 1 is a continuation without a printed
+        // title so the header detector should offer a manual crop on that page.
+        document.currentPageIndex = 1
+        press(find(host, "Source page 1")); pump()
+        guard let cell = find(host, "Auto — First selected music page") as? NSCell,
+              let popup = cell.controlView as? NSPopUpButton else { fatalError("Missing header page picker") }
+        popup.scrollToVisible(popup.bounds)
+        popup.menu?.performActionForItem(at: popup.indexOfItem(withTitle: "Page 1")); pump(0.4)
+        try dump(host, "movement-header-page")
+        check(fieldValue(cell) == "Page 1" && text(host).contains("2 of 3 pages selected"),
+              "Header page can be chosen independently from the selected music pages")
+        press(find(host, "Auto")); pump()
+        wait("Auto finishes", timeout: 90) { document.scoreDetectionProgress == nil }
+        pump(0.5)
+        press(find(host, "Fit Page")); pump()
+        try dump(host, "movement-before")
+        check(staff(host, 1, page: 2) != nil && staff(host, 1, page: 1) == nil,
+              "Review starts on the first music page and omits the header-only page")
+        press(find(host, "Keep Out")); pump()
+        drag(window, from: staff(host, 1, page: 2)!, to: staff(host, 6, page: 2)!)
+        try dump(host, "movement-kept-out")
+        check(text(host).contains("12 of 18 staves kept"), "Dragging over one six-staff system keeps the remaining twelve staves")
+        check(text(host).contains("Start: 7") && text(host).contains("End: 18"),
+              "Movement controls reflect the retained range")
+        drag(window, from: staff(host, 1, page: 2)!, to: staff(host, 6, page: 2)!)
+        check(text(host).contains("18 of 18 staves kept"), "Dragging over excluded staves restores them")
+        press(find(host, "Undo Keep Out on this page")); pump()
+        check(text(host).contains("12 of 18 staves kept"), "Undo restores the previous boundary")
+        press(staff(host, 6, page: 2)); pump()
+        check(text(host).contains("13 of 18 staves kept"), "A single staff can be restored by clicking")
+        press(staff(host, 6, page: 2)); pump()
+        press(find(host, "Next selected page")); pump(0.35)
+        check(staff(host, 1, page: 3) != nil && !text(host).contains("12 of 18 staves kept"),
+              "Keep Out changes only the edited source page")
+        press(find(host, "Previous selected page")); pump(0.35)
+        check(text(host).contains("12 of 18 staves kept"), "Returning to the page preserves its movement trim")
+        press(elements(host).first { value($0, "accessibilityIdentifier") as? String == "resetKeepOut" }); pump()
+        try dump(host, "movement-reset")
+        check(text(host).contains("18 of 18 staves kept") && staff(host, 1, page: 2) != nil,
+              "Reset restores the original score staves")
+        press(find(host, "Crop Review")); pump(0.4)
+        try dump(host, "movement-manual-header")
+        check(text(host).contains("No printed header found on page 1"),
+              "Header fallback identifies the page the user explicitly chose")
+        press(find(host, "Select Header on Score")); pump()
+        check(document.isEditingHeaderSelection && document.currentPageIndex == 0,
+              "Manual header selection opens page 1 without adding it to the music")
+        check(document.project.parts.isEmpty && document.project.bands.isEmpty, "The review changes no existing parts")
+        window.orderOut(nil)
+        print("PASS: \(checks.count) movement and header UI checks")
+    }
     static func main() throws {
         setbuf(stdout, nil)
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
@@ -116,9 +168,11 @@ import SwiftUI
         // make page-local recall deterministic without a long full-score run.
         fixture.insert(source.page(at: 0)!.copy() as! PDFPage, at: 0)
         fixture.insert(source.page(at: 0)!.copy() as! PDFPage, at: 1)
+        let movement = CommandLine.arguments.contains("--movement")
+        if movement { fixture.insert(source.page(at: 0)!.copy() as! PDFPage, at: 2) }
         let sourceData = fixture.dataRepresentation()!
         var project = ProjectData.empty
-        project.pageCount = 2; project.sourceFilename = "Mozart-page17-twice-test.pdf"
+        project.pageCount = fixture.pageCount; project.sourceFilename = "Mozart-page17-test.pdf"
         let document = PartsmithDocument(project: project, sourcePDFData: sourceData)
         document.saveScoreProfile(ScoreExtractionProfile(parts: [
             .init(id: "flute", name: "Flute", staffCount: 1),
@@ -128,13 +182,14 @@ import SwiftUI
             .init(id: "viola", name: "Viola", staffCount: 1),
             .init(id: "cello", name: "Cello", staffCount: 1)
         ], cropMode: "compact", requiresSystemAssignment: true))
-        let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 1300, height: 950),
+        let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: movement ? 1024 : 1300, height: movement ? 680 : 950),
             styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         let host = NSHostingView(rootView: ScoreExtractionView(document: document, onClose: {}, onShowScore: {}, onFinishPickingNames: {})
             .environment(\.colorScheme, .light))
         host.sizingOptions = []; debugHost = host; window.contentView = host; window.appearance = NSAppearance(named: .aqua); window.orderFront(nil)
         pump(0.5)
+        if movement { try movementReview(host, window, document); return }
         try dump(host, "setup-before-auto")
         press(find(host, "Auto")); pump(5)
         print("Progress after Auto:", document.scoreDetectionProgress as Any)

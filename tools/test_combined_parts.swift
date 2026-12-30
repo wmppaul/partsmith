@@ -91,6 +91,68 @@ import PDFKit
         return duet
     }
 
+    private static func names(_ project: ProjectData, _ duet: UUID) throws {
+        // Exercise opt-in settings on a separate copy. The example project and PDFs
+        // below intentionally retain both defaults.
+        var p = project
+        p.projectSettings.showPartNameInHeader = true
+        p.projectSettings.defaultTitleText = ""
+        p.projectSettings.headerDisplayMode = .typed
+        let members = p.combinedParts[0].memberIDs
+        let solo = try plan(p, members[0])
+        let plain = try plan(p, duet)
+        let margins = p.projectSettings.margins
+        check(!plain.showsPartNameInHeader && plain.partNameRect == nil && plain.resolvedTitle.isEmpty,
+              "An untitled combined output never adds its filename as a header or title by default")
+        let rightEdge = Double(plain.pageSize.width) - Double(margins.trailing)
+        let placements = plain.pages.flatMap(\.placements)
+        check(placements.allSatisfy { row in
+            let left = Double(row.destinationRect.minX) - Double(margins.leading)
+            let right = Double(row.destinationRect.maxX) - rightEdge
+            return row.instrumentLabel == nil && row.instrumentLabelRect == nil &&
+                abs(left) < 0.00001 && abs(right) < 0.00001
+        }, "Default combined staves have no labels and use the full width between the margins")
+        check(solo.showsPartNameInHeader && solo.partNameRect != nil,
+              "The individual part keeps its project-level page header")
+
+        let d = PartsmithDocument(project: p)
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        d.undoManager = undo
+        transaction(undo) { d.updateCombinedPartHeader(duet, enabled: true) }
+        let header = try plan(d.project, duet)
+        check(header.showsPartNameInHeader && header.partNameRect != nil &&
+              header.pages.flatMap(\.placements).allSatisfy { $0.instrumentLabel == nil && $0.instrumentLabelRect == nil },
+              "The combined page header can be enabled without instrument names")
+        transaction(undo) { d.updateCombinedInstrumentNames(duet, enabled: true) }
+        let labeled = try plan(d.project, duet)
+        let top = p.sortedBands(for: members[0])
+        check(labeled.pages.flatMap(\.placements).allSatisfy { row in
+            guard let label = row.instrumentLabelRect else { return false }
+            return label.maxX < row.destinationRect.minX && label.minX >= 0 &&
+                row.instrumentLabel == (top.contains { $0.id == row.bandID } ? "Soprano" : "Basso ed Organo")
+        }, "The optional gutter labels each instrument without covering its music")
+        transaction(undo) { d.updateCombinedPartHeader(duet, enabled: false) }
+        let namesOnly = try plan(d.project, duet)
+        check(namesOnly.partNameRect == nil && namesOnly.pages[0].placements[0].instrumentLabel == "Soprano",
+              "Turning off the combined page header leaves instrument labels in place")
+        undo.undo()
+        let edited = transaction(undo) { d.saveCombinedPart(id: duet, name: "Trio", memberIDs: members + [p.parts[4].id]) }
+        let reopened = try JSONDecoder().decode(ProjectData.self, from: JSONEncoder().encode(d.project))
+        let result = try plan(reopened, duet)
+        check(edited == duet && result.part.name == "Trio" && result.showsPartNameInHeader &&
+              result.pages[0].placements.prefix(3).compactMap(\.instrumentLabel) == ["Soprano", "Basso ed Organo", "Violino I"],
+              "Editing membership and saving and reopening keep both name settings")
+        check(d.project.parts == p.parts && d.project.projectSettings == p.projectSettings,
+              "Neither combined name setting changes the original instruments or project defaults")
+        undo.undo()
+        undo.undo()
+        check(d.project.combinedParts[0].output.layoutSettings.showPartNameLabel && !d.project.combinedParts[0].showInstrumentNames,
+              "Undo restores the header-only state independently")
+        undo.undo()
+        check(d.project == p, "Undo restores both combined name defaults")
+    }
+
     private static func grouping(_ project: ProjectData, _ duet: UUID) throws {
         let members = project.combinedParts[0].memberIDs
         let top = project.sortedBands(for: members[0])
@@ -103,11 +165,6 @@ import PDFKit
               "Manual bands use score order within each page regardless of insertion order")
         check(legacy.pages[0].placements.prefix(2).map(\.editorialLabel) == ["Adagio", ""],
               "Shared opening tempo appears once per combined system")
-        check(legacy.pages.flatMap(\.placements).allSatisfy { row in
-            guard let label = row.instrumentLabelRect else { return false }
-            return label.maxX < row.destinationRect.minX && label.minX >= 0 &&
-                row.instrumentLabel == (top.contains { $0.id == row.bandID } ? "Soprano" : "Basso ed Organo")
-        }, "The gutter labels each instrument without covering its music")
         p.bands[p.bands.firstIndex { $0.id == top[0].id }!].excluded = true
         let excluded = try plan(p, duet)
         check(excluded.pages.flatMap(\.placements).map(\.bandID) == pairs.flatMap { $0 }.filter { $0 != top[0].id },
@@ -158,6 +215,7 @@ import PDFKit
     private static func oversizedSystem(_ project: ProjectData, _ duet: UUID) throws {
         var p = project
         p.combinedParts[0].memberIDs = p.parts.map(\.id)
+        p.combinedParts[0].showInstrumentNames = true
         p.bands = p.parts.map { project.sortedBands(for: $0.id)[0] }
         for i in p.bands.indices {
             p.bands[i].topFraction = 0.1
@@ -287,6 +345,7 @@ import PDFKit
     static func main() throws {
         let document = try open("output/pdf/full-score-sets/ave/Ave verum corpus, K. 618.partsmithproject")
         let duet = try lifecycle(document)
+        try names(document.project, duet)
         try grouping(document.project, duet)
         try oversizedSystem(document.project, duet)
         try roundTrip(document, duet)

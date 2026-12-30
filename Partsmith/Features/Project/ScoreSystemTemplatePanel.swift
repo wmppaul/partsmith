@@ -89,6 +89,7 @@ struct ScoreSystemTemplatePanel: View {
         }
         .onDisappear(perform: cancel)
         .onChange(of: review?.overrides) { invalidateMatches() }
+        .onChange(of: review?.analyses.map(\.keptOutStaffIDs)) { invalidateMatches() }
         .onChange(of: review?.excludedPageReasons) { invalidateMatches() }
         .onChange(of: review?.profile) { invalidateMatches() }
         .onChange(of: review?.sourcePDFData) { invalidateMatches() }

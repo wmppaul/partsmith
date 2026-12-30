@@ -391,7 +391,21 @@ struct PartModel: Codable, Identifiable, Equatable {
 struct CombinedPart: Codable, Identifiable, Equatable {
     var output: PartModel
     var memberIDs: [UUID]
+    var showInstrumentNames: Bool = false
     var id: UUID { output.id }
+
+    init(output: PartModel, memberIDs: [UUID], showInstrumentNames: Bool = false) {
+        self.output = output
+        self.memberIDs = memberIDs
+        self.showInstrumentNames = showInstrumentNames
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        output = try container.decode(PartModel.self, forKey: .output)
+        memberIDs = try container.decode([UUID].self, forKey: .memberIDs)
+        showInstrumentNames = try container.decodeIfPresent(Bool.self, forKey: .showInstrumentNames) ?? false
+    }
 }
 
 struct PartSideMargins: Codable, Equatable {
@@ -720,6 +734,23 @@ struct BandModel: Codable, Identifiable, Equatable {
     var generatedRest: BandGeneratedRest?
     /// Original page-local system identity from reviewed Auto assignment.
     var sourceSystemIndex: Int?
+    /// Center of the detected staff or grand staff, measured from the page top.
+    var staffCenterFraction: Double?
+
+    static func staffCenter(for lines: [Double]) -> Double? {
+        guard let top = lines.min(), let bottom = lines.max(), top >= 0, bottom <= 1 else { return nil }
+        return (top + bottom) / 2
+    }
+
+    var scoreSystemIndex: Int? { sourceSystemIndex ?? generatedRest?.sourceSystemIndex }
+    enum BarNumberGroup: Hashable {
+        case system(page: Int, index: Int)
+        case individual(UUID)
+    }
+    var barNumberGroup: BarNumberGroup {
+        if let scoreSystemIndex { return .system(page: pageIndex, index: scoreSystemIndex) }
+        return .individual(id)
+    }
 
     private enum CodingKeys: String, CodingKey {
         case id
@@ -742,6 +773,7 @@ struct BandModel: Codable, Identifiable, Equatable {
         case restReplacement
         case generatedRest
         case sourceSystemIndex
+        case staffCenterFraction
     }
 
     init(
@@ -764,7 +796,8 @@ struct BandModel: Codable, Identifiable, Equatable {
         sourceMarkings: [BandSourceMarking] = [],
         restReplacement: BandRestReplacement? = nil,
         generatedRest: BandGeneratedRest? = nil,
-        sourceSystemIndex: Int? = nil
+        sourceSystemIndex: Int? = nil,
+        staffCenterFraction: Double? = nil
     ) {
         self.id = id
         self.pageIndex = pageIndex
@@ -786,6 +819,7 @@ struct BandModel: Codable, Identifiable, Equatable {
         self.restReplacement = restReplacement
         self.generatedRest = generatedRest
         self.sourceSystemIndex = sourceSystemIndex
+        self.staffCenterFraction = staffCenterFraction
     }
 
     init(from decoder: Decoder) throws {
@@ -813,6 +847,7 @@ struct BandModel: Codable, Identifiable, Equatable {
         restReplacement = try container.decodeIfPresent(BandRestReplacement.self, forKey: .restReplacement)
         generatedRest = try container.decodeIfPresent(BandGeneratedRest.self, forKey: .generatedRest)
         sourceSystemIndex = try container.decodeIfPresent(Int.self, forKey: .sourceSystemIndex)
+        staffCenterFraction = try container.decodeIfPresent(Double.self, forKey: .staffCenterFraction)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -845,6 +880,7 @@ struct BandModel: Codable, Identifiable, Equatable {
         try container.encodeIfPresent(restReplacement, forKey: .restReplacement)
         try container.encodeIfPresent(generatedRest, forKey: .generatedRest)
         try container.encodeIfPresent(sourceSystemIndex, forKey: .sourceSystemIndex)
+        try container.encodeIfPresent(staffCenterFraction, forKey: .staffCenterFraction)
     }
 
     func normalized() -> BandModel {
@@ -985,11 +1021,8 @@ extension ProjectData {
             throw CombinationError("Add or include music for \(empty.name) before combining it.")
         }
         var systems: [[BandModel]] = []
-        func systemIndex(_ band: BandModel) -> Int? {
-            band.sourceSystemIndex ?? band.generatedRest?.sourceSystemIndex
-        }
         for (page, rows) in byPage.sorted(by: { $0.key < $1.key }) {
-            let indexed = rows.allSatisfy { systemIndex($0) != nil }
+            let indexed = rows.allSatisfy { $0.scoreSystemIndex != nil }
             let byMember = Dictionary(grouping: rows, by: \.partID)
             var groups: [Int: [BandModel]] = [:]
             for id in memberIDs {
@@ -1000,7 +1033,7 @@ extension ProjectData {
                 }
                 var seen = Set<Int>()
                 for (ordinal, band) in member.sorted(by: Self.bandAppearsEarlierInScore).enumerated() {
-                    let index = systemIndex(band) ?? ordinal
+                    let index = band.scoreSystemIndex ?? ordinal
                     guard index >= 0, seen.insert(index).inserted, indexed || index == ordinal,
                           band.generatedRest.map({ $0.sourceSystemIndex == index }) ?? true else {
                         throw CombinationError("Check the system order for \(name) on page \(page + 1). Each instrument needs one band per system.")
@@ -1017,6 +1050,13 @@ extension ProjectData {
         bands
             .filter { $0.partID == partID }
             .sorted(by: Self.bandAppearsEarlierInScore(_:_:))
+    }
+
+    func barNumberRows(partID: UUID?) -> [[BandModel]] {
+        let included = bands.filter { !$0.excluded && (partID == nil || $0.partID == partID) }
+        let grouped = Dictionary(grouping: included, by: \.barNumberGroup)
+        return grouped.values.map { $0.sorted(by: Self.bandAppearsEarlierInScore) }
+            .sorted { Self.bandAppearsEarlierInScore($0[0], $1[0]) }
     }
 
     func bands(on pageIndex: Int) -> [BandModel] {

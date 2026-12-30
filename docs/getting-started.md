@@ -1,8 +1,8 @@
 # Getting Started with Partsmith
 
-Turn a full-score PDF into editable parts using **Auto Extract** on your Mac. The numbered screenshots use a scanned Brahms string quartet in Alpha 6. Alpha 7 adds **Combine Parts…** below **New Part** in the sidebar.
+Turn a full-score PDF into editable parts using **Auto Extract** on your Mac. The numbered screenshots use a scanned Brahms string quartet in Alpha 6. In Alpha 8, **Source** and **Preview** stay above the score, and **Combine Parts…** sits below **New Part** in the sidebar.
 
-**[Download Partsmith Alpha 7 for Mac](https://raw.githubusercontent.com/wmppaul/partsmith/v0.1.0-alpha.7/artifacts/macos/Partsmith-extraction-preview-macos.zip)** · [Advanced workflows](advanced-workflows.md) · [Known limitations](../KNOWN_LIMITATIONS.md)
+**[Download Partsmith Alpha 8 for Mac](https://raw.githubusercontent.com/wmppaul/partsmith/v0.1.0-alpha.8/artifacts/macos/Partsmith-extraction-preview-macos.zip)** · [Advanced workflows](advanced-workflows.md) · [Known limitations](../KNOWN_LIMITATIONS.md)
 
 Requires macOS 14 or later, on Apple Silicon or Intel. Unzip and open `Partsmith.app`. If macOS blocks this unnotarized alpha, try opening it first, then use **System Settings → Privacy & Security → Open Anyway**. Processing runs locally; you do not need an internet connection after downloading.
 
@@ -14,7 +14,7 @@ Choose **File → New** if needed, then **Import PDF** and select the full-score
 
 ## 2. Press the magic wand
 
-Choose the blue **Auto Extract** button above the score, or the magic wand in the toolbar. The Auto window is movable and resizable.
+Choose the blue **Auto Extract** magic wand above the score. You can move and resize the Auto window. On a smaller screen, use the diagonal arrows in the document toolbar to **Fit Window to Screen**, or hide the Inspector with the button beside them.
 
 ![Auto Extract above the imported score and in the toolbar](images/getting-started/02-magic-wand.png)
 
@@ -27,6 +27,8 @@ For a tilted scan, press **Deskew & Align Pages** now, before picking names or d
 Next, choose **Select Instrument Names on Score**. With Selected Pages, Partsmith takes you to the first included page.
 
 ![Pages to extract, Deskew & Align Pages, and Select Instrument Names on Score](images/getting-started/03-pages-deskew.png)
+
+Extracting one movement? Select its music pages here, including any partial pages. In step 5, set **Header page** to **Page 1** if the title is earlier in the PDF. The title page can stay outside the music selection.
 
 ## 4. Identify the instruments once
 
@@ -56,6 +58,8 @@ Press **Auto** at the bottom right. Analysis can take time on a large score; wai
 
 Browse the source pages in the review and check that each colored crop belongs to the named instrument and includes its intended notation. Check the suggested printed header too. Use **Adjust crop edges on this page** for crops, or **Assign Instruments** for staff assignments; an enlarged score view is available for harder layouts.
 
+If another movement shares a page, choose [**Keep Out**](advanced-workflows.md#extract-one-movement) above the review score. Drag over unwanted staves to grey them out. Start a drag on grey to restore staves. Check the first and last systems before continuing.
+
 Choose **Add Parts** when the assignments are valid. You do not need to check an “I reviewed” box. Pages with no detected staves are skipped automatically; **View Skipped Pages** is optional. If a skipped page contains music, restore and correct it. Unassigned staves, conflicting populated part names, or missing bar counts for absent instruments still need resolving.
 
 ![Auto review with proposed crops, printed header, and Add Parts](images/getting-started/06-add-parts.png)
@@ -67,6 +71,8 @@ Select an instrument in the sidebar and switch to **Preview**. Click a system to
 Check the ink just outside the crop before trimming: preserve notes, ledger lines, slurs, dynamics, lyrics and directions. If a needed mark is missing, select the system and use **Expand Crop** in the Inspector. Some physically overlapping notation may need to remain.
 
 ![Blue crop handles and Expand Crop in the part Preview](images/getting-started/07-preview-crop.png)
+
+If the score already prints bar numbers on the top staff, select a different instrument and click [**Review Bar Numbers…**](advanced-workflows.md#show-system-start-bar-numbers) under **Bar Number**. Keep **Selected Part**, click **Set All Bar Numbers to Manual**, and enter the first bar of each system. Press Tab or Return to advance. Leave a field blank wherever you want to keep just the original notation.
 
 ## 8. Set layout, save, and export
 

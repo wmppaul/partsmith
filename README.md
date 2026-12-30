@@ -1,8 +1,8 @@
 # Partsmith
 
-**[↓ Download Partsmith Alpha 7 for Mac (ZIP, 4.1 MB)](https://raw.githubusercontent.com/wmppaul/partsmith/v0.1.0-alpha.7/artifacts/macos/Partsmith-extraction-preview-macos.zip)**
+**[↓ Download Partsmith Alpha 8 for Mac (ZIP)](https://raw.githubusercontent.com/wmppaul/partsmith/v0.1.0-alpha.8/artifacts/macos/Partsmith-extraction-preview-macos.zip)**
 
-macOS 14 or later · Apple Silicon and Intel · [Getting started](docs/getting-started.md) · [Release notes](docs/releases/v0.1.0-alpha.7.md)
+macOS 14 or later · Apple Silicon and Intel · [Getting started](docs/getting-started.md) · [Release notes](docs/releases/v0.1.0-alpha.8.md)
 
 Partsmith turns a full-score PDF into editable instrument parts on your Mac. Start with **Auto Extract**: choose the music pages, identify the instruments, then let Partsmith find and assign the staves. Refine the results directly in each part's Preview and export a PDF for every instrument.
 
@@ -10,11 +10,13 @@ The app preserves the original engraving or scanned notation. Staff detection, p
 
 ## Download
 
-[Download Alpha 7](https://raw.githubusercontent.com/wmppaul/partsmith/v0.1.0-alpha.7/artifacts/macos/Partsmith-extraction-preview-macos.zip) and unzip it. Open `Partsmith.app`. To check your version, choose **Partsmith → About Partsmith** and look for **0.1.0 (7)**.
+[Download Alpha 8](https://raw.githubusercontent.com/wmppaul/partsmith/v0.1.0-alpha.8/artifacts/macos/Partsmith-extraction-preview-macos.zip) and unzip it. Open `Partsmith.app`. To check your version, choose **Partsmith → About Partsmith** and look for **0.1.0 (8)**.
 
 This alpha uses an ad hoc signature and has no Apple notarization. If macOS blocks it, open **System Settings → Privacy & Security → Open Anyway** after trying to launch it.
 
-See the [build review and checksum](Tests/quality_control/combined-parts-release-2026-12-30/publication.json) and [known limitations](KNOWN_LIMITATIONS.md) before preparing performance parts.
+See the [build review and checksum](Tests/quality_control/combined-names-release-2026-12-30/publication.json) and [known limitations](KNOWN_LIMITATIONS.md) before preparing performance parts.
+
+[Previous download · Alpha 7 for Mac (ZIP)](https://raw.githubusercontent.com/wmppaul/partsmith/v0.1.0-alpha.7/artifacts/macos/Partsmith-extraction-preview-macos.zip)
 
 ## Getting started with Auto Extract
 
@@ -27,9 +29,13 @@ See the [build review and checksum](Tests/quality_control/combined-parts-release
 3. Check instrument order and staff counts, run **Auto**, then **Add Parts** when assignments are valid.
 4. Refine each part in **Preview**, tune the shared layout, save the editable project and **Export All**.
 
-**New in Alpha 7**  Choose [**Combine Parts…**](docs/advanced-workflows.md#combine-instruments-in-one-part) below the instrument list to add a rehearsal part such as Voice + Bass. Check the instruments you want together and choose **Create Combined Part**. Repeat for Violin + Bass or another combination. **Export All** includes each combination alongside the individual PDFs.
+**Extract one movement** by selecting only its music pages. Under **Printed score header**, choose **Header page → Page 1** to reuse an earlier title. After **Auto**, choose [**Keep Out**](docs/advanced-workflows.md#extract-one-movement) and drag over the staves before or after the movement. Grey rows are left out of every part.
 
-[Try the Ave verum corpus demo](https://raw.githubusercontent.com/wmppaul/partsmith/v0.1.0-alpha.7/docs/Partsmith-Ave-Combined-Demo.zip). Unzip and open `Ave.partsmithproject` from Alpha 7. Select either entry under **Combined Parts** to see the two examples.
+**Number one instrument or the full score.** Select a staff, open [**Review Bar Numbers…**](docs/advanced-workflows.md#show-system-start-bar-numbers), choose **Selected Part** or **All Parts**, then click **Set All Bar Numbers to Manual**. Type the first bar of each system and press Tab or Return to move through the pages. Blank fields print nothing.
+
+**Combine instruments** with [**Combine Parts…**](docs/advanced-workflows.md#combine-instruments-in-one-part) below the instrument list to add a rehearsal part such as Voice + Bass. Check the instruments you want together and choose **Create Combined Part**. Repeat for Violin + Bass or another combination. **Export All** includes each combination alongside the individual PDFs. Combined parts start with extra name labels off.
+
+[Try the Ave verum corpus demo](https://raw.githubusercontent.com/wmppaul/partsmith/v0.1.0-alpha.8/docs/Partsmith-Ave-Combined-Demo.zip). Unzip and open `Ave.partsmithproject` in Alpha 8. Select either entry under **Combined Parts** to see the two examples.
 
 For changing instrumentation, omitted-system rests, crop cleanup and other harder cases, use [Advanced workflows](docs/advanced-workflows.md). See the [Brahms quartet recheck](docs/brahms-quartet-review.md) for current Auto results and assisted corrections.
 

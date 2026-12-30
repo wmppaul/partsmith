@@ -8,16 +8,57 @@ final class ScoreExtractionWindowController: NSObject, ObservableObject, NSWindo
     private var extractionWindow: NSWindow?
     private weak var sourceWindow: NSWindow?
     private weak var document: PartsmithDocument?
+    private var frameBeforeFitting: NSRect?
+
+    static func constrainedFrame(_ frame: NSRect, in visible: NSRect) -> NSRect {
+        let width = min(frame.width, visible.width)
+        let height = min(frame.height, visible.height)
+        return NSRect(x: max(visible.minX, min(frame.minX, visible.maxX - width)),
+                      y: max(visible.minY, min(frame.minY, visible.maxY - height)),
+                      width: width, height: height)
+    }
+
+    func toggleSourceWindowFit() {
+        guard let window = sourceWindow, let visible = window.screen?.visibleFrame,
+              !window.styleMask.contains(.fullScreen) else { return }
+        if window.frame == visible, let previous = frameBeforeFitting {
+            window.setFrame(Self.constrainedFrame(previous, in: visible), display: true, animate: true)
+            frameBeforeFitting = nil
+        } else {
+            frameBeforeFitting = window.frame
+            window.setFrame(visible, display: true, animate: true)
+        }
+    }
+
+    // AppKit restores frames after installing the document view. Fit once on
+    // presentation and when the display configuration changes, never mid-drag.
+    @objc private func fitRestoredWindow(_ notification: Notification) {
+        if notification.name == NSWindow.didBecomeKeyNotification {
+            NotificationCenter.default.removeObserver(self, name: notification.name, object: sourceWindow)
+        }
+        DispatchQueue.main.async { [weak self] in
+            guard let window = self?.sourceWindow, window.isVisible, !window.inLiveResize,
+                  !window.isMiniaturized, !window.styleMask.contains(.fullScreen),
+                  let screen = window.screen ?? NSScreen.main else { return }
+            let frame = Self.constrainedFrame(window.frame, in: screen.visibleFrame)
+            if frame != window.frame { window.setFrame(frame, display: true) }
+        }
+    }
 
     func attach(to window: NSWindow?) {
         guard sourceWindow !== window else { return }
-        if let sourceWindow {
-            NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: sourceWindow)
-        }
+        NotificationCenter.default.removeObserver(self)
+        frameBeforeFitting = nil
         sourceWindow = window
         if let window {
             NotificationCenter.default.addObserver(self, selector: #selector(sourceWillClose),
                 name: NSWindow.willCloseNotification, object: window)
+            if NSApp.activationPolicy() != .prohibited {
+                NotificationCenter.default.addObserver(self, selector: #selector(fitRestoredWindow),
+                    name: NSWindow.didBecomeKeyNotification, object: window)
+                NotificationCenter.default.addObserver(self, selector: #selector(fitRestoredWindow),
+                    name: NSApplication.didChangeScreenParametersNotification, object: nil)
+            }
         }
     }
 
@@ -49,13 +90,7 @@ final class ScoreExtractionWindowController: NSObject, ObservableObject, NSWindo
         }
         // Restore on the source screen if a saved position belongs to a disconnected display.
         if let screen = sourceWindow?.screen ?? NSScreen.main {
-            var frame = window.frame
-            let visible = screen.visibleFrame
-            frame.size.width = min(frame.width, visible.width)
-            frame.size.height = min(frame.height, visible.height)
-            frame.origin.x = max(visible.minX, min(frame.minX, visible.maxX - frame.width))
-            frame.origin.y = max(visible.minY, min(frame.minY, visible.maxY - frame.height))
-            window.setFrame(frame, display: false)
+            window.setFrame(Self.constrainedFrame(window.frame, in: screen.visibleFrame), display: false)
         }
         window.setFrameAutosaveName("AutoExtractParts")
         window.makeKeyAndOrderFront(nil)

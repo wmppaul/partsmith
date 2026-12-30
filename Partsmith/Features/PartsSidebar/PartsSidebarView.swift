@@ -28,6 +28,7 @@ struct PartsSidebarView: View {
 
                         VStack(alignment: .leading, spacing: 2) {
                             Text(part.name)
+                                .lineLimit(2).truncationMode(.middle).help(part.name)
                                 .font(.body.weight(.medium))
                             Text("\(document.bandCount(for: part.id)) bands")
                                 .font(.caption)
@@ -52,6 +53,7 @@ struct PartsSidebarView: View {
                                 Image(systemName: "square.stack.3d.up")
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(group.output.name).font(.body.weight(.medium))
+                                        .lineLimit(2).truncationMode(.middle).help(group.output.name)
                                     Text("\(group.memberIDs.count) linked parts")
                                         .font(.caption).foregroundStyle(.secondary)
                                 }
@@ -103,7 +105,7 @@ struct PartsSidebarView: View {
             }
             .padding(12)
         }
-        .frame(minWidth: 240)
+        .frame(minWidth: 184)
         .alert("Delete \(pendingDeletion?.name ?? "part")?", isPresented: Binding(
             get: { pendingDeletion != nil },
             set: { if !$0 { pendingDeletion = nil } }

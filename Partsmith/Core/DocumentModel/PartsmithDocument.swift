@@ -79,11 +79,14 @@ struct ScoreDetectionReview {
     var analyses: [ScorePageAnalysis]
     var plan: ScoreExtractionPlan
     var overrides: [ScorePageOverride] = []
+    var beforeMovementTrim: [Int: ScoreKeepOutSnapshot] = [:]
     /// Nil retains the whole-source scope used by existing callers. Explicit
     /// selections keep their original PDF indices, even when they are sparse.
     var selectedPageIndices: Set<Int>? = nil
     var excludedPageReasons: [Int: String] = [:]
     var autoSkippedPageIndices: Set<Int> = []
+    /// An explicitly chosen header can come from outside the music selection.
+    var sourceHeaderPageIndex: Int? = nil
     var suggestedSourceHeader: SourceHeaderSelection? = nil
     var sourcePDFData: Data
     var rectifications: [PageRectification]
@@ -91,11 +94,17 @@ struct ScoreDetectionReview {
     var directionReferences: [ScoreDirectionReference] = []
     var directionBindings: [Int: ScoreDirectionPageBinding] = [:]
 
+    func canUseHeader(on pageIndex: Int) -> Bool {
+        if let sourceHeaderPageIndex { return pageIndex == sourceHeaderPageIndex }
+        return analyses.contains { $0.pageIndex == pageIndex } && excludedPageReasons[pageIndex] == nil
+    }
+
     /// Establish optional nonmusic exclusions before the first expensive crop
     /// plan. Keep every analysis so restoring an excluded page still works.
     static func initial(
         profile: ScoreExtractionProfile, analyses: [ScorePageAnalysis],
         overrides: [ScorePageOverride] = [], selectedPageIndices: Set<Int>? = nil,
+        sourceHeaderPageIndex: Int? = nil,
         suggestedSourceHeader: SourceHeaderSelection? = nil,
         sourcePDFData: Data, rectifications: [PageRectification],
         directionIssues: [ScoreDirectionIssue] = [], directionReferences: [ScoreDirectionReference] = [],
@@ -107,6 +116,7 @@ struct ScoreDetectionReview {
             profile: profile, overrides: overrides.filter { !skipped.contains($0.pageIndex) }, isCancelled: isCancelled)
         var review = ScoreDetectionReview(profile: profile, analyses: analyses, plan: plan, overrides: overrides,
             selectedPageIndices: selectedPageIndices, excludedPageReasons: reasons, autoSkippedPageIndices: skipped,
+            sourceHeaderPageIndex: sourceHeaderPageIndex,
             suggestedSourceHeader: suggestedSourceHeader, sourcePDFData: sourcePDFData, rectifications: rectifications,
             directionIssues: directionIssues, directionReferences: directionReferences)
         review.captureDirectionBindings()
@@ -129,8 +139,9 @@ struct ScoreDetectionReview {
     }
 
     private func makePlan() -> ScoreExtractionPlan {
-        ScoreExtractionPlanner.plan(pages: analyses.filter { excludedPageReasons[$0.pageIndex] == nil },
-            profile: profile, overrides: overrides.filter { excludedPageReasons[$0.pageIndex] == nil })
+        let input = beforeMovementTrim.isEmpty ? self : planningWithoutCutEndings()
+        return ScoreExtractionPlanner.plan(pages: input.analyses.filter { excludedPageReasons[$0.pageIndex] == nil },
+            profile: profile, overrides: input.overrides.filter { excludedPageReasons[$0.pageIndex] == nil })
     }
 
     func nextPageNeedingReview(after pageIndex: Int) -> Int? {
@@ -284,6 +295,7 @@ final class PartsmithDocument: ReferenceFileDocument, ObservableObject {
     }
     @Published var selectedPartID: UUID?
     @Published var selectedBandID: UUID?
+    @Published var revealBandRequest: UUID?
     @Published var currentPageIndex: Int {
         didSet {
             if currentPageIndex != oldValue,
@@ -355,6 +367,9 @@ final class PartsmithDocument: ReferenceFileDocument, ObservableObject {
         return queue
     }()
     private let barNumberDetectionQueue = DispatchQueue(label: "Partsmith.BarNumberDetection", qos: .userInitiated)
+    // A tie-breaker for conflicting manual labels. Re-read the value from the
+    // current project so deleted bands and undone edits cannot seed new ones.
+    private var lastManualBarBandID: UUID?
     private var staffDetectionOperation: BlockOperation?
     private var scoreDetectionOperation: BlockOperation?
     private var instrumentNameOperation: BlockOperation?
@@ -648,6 +663,7 @@ final class PartsmithDocument: ReferenceFileDocument, ObservableObject {
     /// Analyze the selected source pages with an explicitly supplied instrument order.
     /// Each worker owns its PDFKit objects; only small geometric results return to the UI.
     func detectScore(profile: ScoreExtractionProfile, findSourceHeader: Bool = false,
+                     sourceHeaderPageIndex: Int? = nil,
                      pageIndices: Set<Int>? = nil,
                      copySharedDirections: Bool = false, directionRunner: ScoreSharedDirectionRunner? = nil,
                      completion: @escaping (ScoreDetectionReview?) -> Void) {
@@ -657,7 +673,9 @@ final class PartsmithDocument: ReferenceFileDocument, ObservableObject {
             completion(nil); return
         }
         let selectedPages = pageIndices?.sorted() ?? Array(0..<pageCount)
-        guard !selectedPages.isEmpty, selectedPages.allSatisfy({ (0..<pageCount).contains($0) }) else {
+        let headerPage = findSourceHeader ? sourceHeaderPageIndex : nil
+        guard !selectedPages.isEmpty, selectedPages.allSatisfy({ (0..<pageCount).contains($0) }),
+              headerPage.map({ (0..<pageCount).contains($0) }) ?? true else {
             completion(nil); return
         }
         let rectifications = project.pageRectifications
@@ -669,30 +687,39 @@ final class PartsmithDocument: ReferenceFileDocument, ObservableObject {
             var analyses: [ScorePageAnalysis] = []
             var suggestedSourceHeader: SourceHeaderSelection?
             var triedSourceHeader = false
+            func renderPage(_ pageIndex: Int) -> CGImage? {
+                if let rectification = rectifications.first(where: { $0.pageIndex == pageIndex }) {
+                    // Let each corrected raster go when its page has been processed.
+                    let cache = SourcePageRenderCache(pdfDocument: pdf, rasterScale: 2.5)
+                    return cache.rectifiedDisplayImage(for: pageIndex, rectification: rectification)
+                }
+                return pdf.page(at: pageIndex).flatMap { NativeScorePageAnalyzer.render($0) }
+            }
+            // A separate header page never enters assignment, direction copying or rest counting.
+            if let headerPage, !selectedPages.contains(headerPage) {
+                autoreleasepool {
+                    guard let image = renderPage(headerPage) else { return }
+                    suggestedSourceHeader = ScoreSourceHeaderDetector.detect(in: image, pageIndex: headerPage,
+                        allowTitlePage: true, isCancelled: { operation.isCancelled })?.selection
+                }
+            }
             for (selectedOffset, pageIndex) in selectedPages.enumerated() {
                 guard !operation.isCancelled else { return }
                 let analysis: ScorePageAnalysis = autoreleasepool {
                     let page = pdf.page(at: pageIndex)
                     let bounds = page?.bounds(for: .mediaBox) ?? .zero
-                    let image: CGImage?
-                    if let rectification = rectifications.first(where: { $0.pageIndex == pageIndex }) {
-                        // Release each corrected raster after analysis rather than
-                        // retaining an entire scanned score in a render cache.
-                        let cache = SourcePageRenderCache(pdfDocument: pdf, rasterScale: 2.5)
-                        image = cache.rectifiedDisplayImage(for: pageIndex, rectification: rectification)
-                    } else {
-                        image = page.flatMap { NativeScorePageAnalyzer.render($0) }
-                    }
-                    guard let image else {
+                    guard let image = renderPage(pageIndex) else {
                         return ScorePageAnalysis(pageIndex: pageIndex, pageWidth: bounds.width, pageHeight: bounds.height,
                             imageWidth: 0, imageHeight: 0, staves: [], warnings: ["Page could not be rendered; review or restore the source."])
                     }
                     let analysis = NativeScorePageAnalyzer.analyze(pageIndex: pageIndex, image: image,
                         pageWidth: bounds.width, pageHeight: bounds.height, isCancelled: { operation.isCancelled })
-                    if findSourceHeader, !triedSourceHeader, !analysis.staves.isEmpty {
+                    if findSourceHeader, !triedSourceHeader,
+                       headerPage.map({ $0 == pageIndex }) ?? !analysis.staves.isEmpty {
                         triedSourceHeader = true
                         suggestedSourceHeader = ScoreSourceHeaderDetector.detect(in: image, pageIndex: pageIndex,
-                            staves: analysis.staves, isCancelled: { operation.isCancelled })?.selection
+                            staves: analysis.staves, allowTitlePage: headerPage != nil,
+                            isCancelled: { operation.isCancelled })?.selection
                     }
                     return analysis
                 }
@@ -720,6 +747,7 @@ final class PartsmithDocument: ReferenceFileDocument, ObservableObject {
             }
             let review = ScoreDetectionReview.initial(profile: profile, analyses: analyses,
                                                selectedPageIndices: pageIndices,
+                                               sourceHeaderPageIndex: headerPage,
                                                suggestedSourceHeader: suggestedSourceHeader,
                                                sourcePDFData: data, rectifications: rectifications,
                                                directionIssues: directionIssues, directionReferences: directionReferences,
@@ -949,8 +977,7 @@ final class PartsmithDocument: ReferenceFileDocument, ObservableObject {
         if let sourceHeader {
             guard project.projectSettings.headerSelection == nil,
                   sourceHeader.pageIndex >= 0, sourceHeader.pageIndex < project.pageCount,
-                  review.analyses.contains(where: { $0.pageIndex == sourceHeader.pageIndex }),
-                  review.excludedPageReasons[sourceHeader.pageIndex] == nil,
+                  review.canUseHeader(on: sourceHeader.pageIndex),
                   [sourceHeader.topFraction, sourceHeader.bottomFraction, sourceHeader.leftFraction, sourceHeader.rightFraction]
                     .allSatisfy({ $0.isFinite && $0 >= 0 && $0 <= 1 }),
                   sourceHeader.topFraction < sourceHeader.bottomFraction,
@@ -976,7 +1003,7 @@ final class PartsmithDocument: ReferenceFileDocument, ObservableObject {
         var bands: [BandModel] = []
         for planned in review.plan.bands {
             guard let partID = partIDs[planned.partID],
-                  review.analyses.contains(where: { $0.pageIndex == planned.pageIndex }),
+                  let analysis = review.analyses.first(where: { $0.pageIndex == planned.pageIndex }),
                   review.excludedPageReasons[planned.pageIndex] == nil,
                   [planned.topFraction, planned.bottomFraction, planned.leftFraction, planned.rightFraction].allSatisfy({ $0.isFinite && $0 >= 0 && $0 <= 1 }),
                   planned.topFraction < planned.bottomFraction, planned.leftFraction + planned.rightFraction < 1 else { return nil }
@@ -989,6 +1016,7 @@ final class PartsmithDocument: ReferenceFileDocument, ObservableObject {
             } else if planned.kind == "generated-rest" { return nil }
             let startBarNumber = planned.startBarNumber ?? generated?.startBarNumber
             guard startBarNumber == nil || startBarNumber! > 0 else { return nil }
+            let lines = analysis.staves.filter { planned.candidateIDs.contains($0.id) }.flatMap(\.staffLineFractions)
             let band = BandModel(id: UUID(), pageIndex: planned.pageIndex, partID: partID,
                 topFraction: planned.topFraction, bottomFraction: planned.bottomFraction,
                 leftFraction: planned.leftFraction, rightFraction: planned.rightFraction,
@@ -998,7 +1026,8 @@ final class PartsmithDocument: ReferenceFileDocument, ObservableObject {
                 sourceMarkings: planned.sourceMarkings.map { BandSourceMarking(topFraction: $0.topFraction,
                     bottomFraction: $0.bottomFraction, leftFraction: $0.leftFraction, rightFraction: $0.rightFraction,
                     isBelow: $0.isBelow) },
-                generatedRest: generated, sourceSystemIndex: planned.systemIndex)
+                generatedRest: generated, sourceSystemIndex: planned.systemIndex,
+                staffCenterFraction: BandModel.staffCenter(for: lines))
             guard band.sourceMarkings.allSatisfy({ $0.isValid(in: band) }) else { return nil }
             bands.append(band)
         }
@@ -1052,7 +1081,8 @@ final class PartsmithDocument: ReferenceFileDocument, ObservableObject {
             additions.append(BandModel(
                 id: UUID(), pageIndex: review.pageIndex, partID: partID,
                 topFraction: top, bottomFraction: bottom, leftFraction: 0, rightFraction: 0,
-                excluded: false, createdAt: .now
+                excluded: false, createdAt: .now,
+                staffCenterFraction: BandModel.staffCenter(for: selected.flatMap(\.staffLineFractions))
             ).normalized())
         }
         guard !additions.isEmpty else { return 0 }
@@ -1109,6 +1139,7 @@ final class PartsmithDocument: ReferenceFileDocument, ObservableObject {
         canvasMode = .source
         setCurrentPage(band.pageIndex)
         selectBand(bandID)
+        revealBandRequest = UUID()
     }
 
     func nextPage() {
@@ -1186,7 +1217,8 @@ final class PartsmithDocument: ReferenceFileDocument, ObservableObject {
         var output = existing?.output ?? PartModel(id: UUID(), name: name,
             color: ColorData(nsColor: .systemBlue), layoutSettings: defaultPartLayoutSettings(), createdAt: .now)
         output.name = name
-        let combination = CombinedPart(output: output, memberIDs: memberIDs)
+        let combination = CombinedPart(output: output, memberIDs: memberIDs,
+                                       showInstrumentNames: existing?.showInstrumentNames ?? false)
         if combination != existing {
             commit(actionName: existing == nil ? "Combine Parts" : "Edit Combined Part") { project, _ in
                 if let index = project.combinedParts.firstIndex(where: { $0.id == id }) {
@@ -1198,6 +1230,20 @@ final class PartsmithDocument: ReferenceFileDocument, ObservableObject {
         }
         selectPart(output.id)
         return output.id
+    }
+
+    func updateCombinedPartHeader(_ partID: UUID, enabled: Bool) {
+        guard project.combinedParts.contains(where: { $0.id == partID }) else { return }
+        updatePart(partID: partID, actionName: "Change Combined Part Header") { part in
+            part.layoutSettings.showPartNameLabel = enabled
+        }
+    }
+
+    func updateCombinedInstrumentNames(_ partID: UUID, enabled: Bool) {
+        commit(actionName: "Change Instrument Labels") { project, _ in
+            guard let index = project.combinedParts.firstIndex(where: { $0.id == partID }) else { return }
+            project.combinedParts[index].showInstrumentNames = enabled
+        }
     }
 
     func deletePart(_ partID: UUID) {
@@ -2007,7 +2053,9 @@ final class PartsmithDocument: ReferenceFileDocument, ObservableObject {
     }
 
     func updateBandBarNumberMode(_ bandID: UUID, mode: BarNumberMode) {
-        if mode == .automatic, band(withID: bandID)?.generatedRest != nil { return }
+        guard let band = band(withID: bandID) else { return }
+        if mode == .automatic, band.generatedRest != nil { return }
+        let inherited = mode == .manual ? manualBarNumberInSystem(of: band) : nil
         commit(actionName: "Change Bar Number Mode") { project, _ in
             guard let index = project.bands.firstIndex(where: { $0.id == bandID }) else { return }
             project.bands[index].barNumberMode = mode
@@ -2018,15 +2066,11 @@ final class PartsmithDocument: ReferenceFileDocument, ObservableObject {
                 project.bands[index].barNumberConfidence = nil
                 project.bands[index].barNumberDetectionMethod = nil
             case .manual:
-                if project.bands[index].barNumberValue == nil {
-                    project.bands[index].barNumberValue = 1
-                }
-                project.bands[index].barNumberConfidence = nil
-                project.bands[index].barNumberDetectionMethod = nil
-                if project.bands[index].generatedRest != nil {
-                    let startBarNumber = project.bands[index].barNumberValue
-                    project.bands[index].generatedRest?.startBarNumber = startBarNumber
-                }
+                // Restore this band's own manual edit when it was hidden.
+                // A confirmed peer takes precedence over an OCR suggestion.
+                let own = band.barNumberMode != .automatic && band.barNumberDetectionMethod == nil
+                    ? band.barNumberValue : nil
+                Self.setManualNumber(own ?? inherited ?? band.barNumberValue ?? 1, on: &project.bands[index])
             case .hidden:
                 break
             }
@@ -2034,21 +2078,85 @@ final class PartsmithDocument: ReferenceFileDocument, ObservableObject {
 
         if mode == .automatic {
             refreshBarNumber(for: bandID)
+        } else if mode == .manual {
+            lastManualBarBandID = bandID
         }
     }
 
-    func updateBandBarNumberValue(_ bandID: UUID, value: Int) {
-        let clampedValue = max(1, min(value, 999))
-        commit(actionName: "Edit Bar Number") { project, _ in
-            guard let index = project.bands.firstIndex(where: { $0.id == bandID }) else { return }
-            project.bands[index].barNumberMode = .manual
-            project.bands[index].barNumberValue = clampedValue
-            project.bands[index].barNumberConfidence = nil
-            project.bands[index].barNumberDetectionMethod = nil
-            if project.bands[index].generatedRest != nil {
-                project.bands[index].generatedRest?.startBarNumber = clampedValue
+    private static func setManualNumber(_ value: Int?, on band: inout BandModel) {
+        band.barNumberMode = .manual
+        band.barNumberValue = value
+        band.barNumberConfidence = nil
+        band.barNumberDetectionMethod = nil
+        band.generatedRest?.startBarNumber = value
+    }
+
+    private func manualBarNumberInSystem(of band: BandModel) -> Int? {
+        let peers = scoreSystemBands(containing: band).filter {
+            $0.id != band.id && !$0.excluded && $0.barNumberMode == .manual && $0.barNumberValue != nil
+        }
+        if let last = peers.first(where: { $0.id == lastManualBarBandID }) { return last.barNumberValue }
+        let values = Set(peers.compactMap(\.barNumberValue))
+        return values.count == 1 ? values.first : nil
+    }
+
+    /// Bulk edits require the page-local system identity from Auto Extract.
+    /// For hand-drawn crops the geometry alone is too weak for a bulk edit.
+    func applyBarNumberToSystem(_ bandID: UUID) {
+        guard let band = band(withID: bandID), !band.excluded, band.barNumberMode == .manual,
+              let value = band.displayedBarNumber, band.scoreSystemIndex != nil else { return }
+        setSystemBarNumber(bandID, value: value)
+    }
+
+    /// Review edits only cross instruments with an explicit page-local system ID.
+    /// A manually drawn crop is always a separate row.
+    func setSystemBarNumber(_ bandID: UUID, value: Int?, partID: UUID? = nil) {
+        guard let band = band(withID: bandID), !band.excluded,
+              partID == nil || partID == band.partID, value.map({ $0 > 0 }) ?? true else { return }
+        let indices = project.bands.indices.filter { index in
+            let other = project.bands[index]
+            return !other.excluded && (partID == nil || other.partID == partID)
+                && other.barNumberGroup == band.barNumberGroup
+                && (other.barNumberMode != .manual || other.barNumberValue != value)
+        }
+        guard !indices.isEmpty else { return }
+        commit(actionName: partID == nil ? "Apply Bar Number to Whole System" : "Edit Bar Number") { project, _ in
+            for index in indices { Self.setManualNumber(value, on: &project.bands[index]) }
+        }
+        lastManualBarBandID = bandID
+    }
+
+    func setAllBarNumbersManual(partID: UUID? = nil) {
+        let included = project.bands.filter { !$0.excluded }
+        let groups = Dictionary(grouping: included, by: \.barNumberGroup)
+        // Take a snapshot before changing modes. Newly converted OCR values
+        // must not become manual evidence for other staves during this pass.
+        let confirmed = groups.compactMapValues { bands -> Int? in
+            let numbers = Set(bands.filter { $0.barNumberMode == .manual }.compactMap(\.barNumberValue))
+            return numbers.count == 1 ? numbers.first : nil
+        }
+        guard included.contains(where: { (partID == nil || $0.partID == partID) && $0.barNumberMode != .manual })
+        else { return }
+        commit(actionName: "Set All Bar Numbers to Manual") { project, _ in
+            for index in project.bands.indices {
+                let band = project.bands[index]
+                guard !band.excluded, partID == nil || band.partID == partID,
+                      band.barNumberMode != .manual else { continue }
+                let saved = band.barNumberMode == .hidden && band.barNumberDetectionMethod == nil
+                    ? band.barNumberValue : nil
+                let number = saved ?? confirmed[band.barNumberGroup] ?? band.displayedBarNumber
+                Self.setManualNumber(number, on: &project.bands[index])
             }
         }
+    }
+
+    func updateBandBarNumberValue(_ bandID: UUID, value: Int?) {
+        let clampedValue = value.map { max(1, min($0, 999)) }
+        commit(actionName: "Edit Bar Number") { project, _ in
+            guard let index = project.bands.firstIndex(where: { $0.id == bandID }) else { return }
+            Self.setManualNumber(clampedValue, on: &project.bands[index])
+        }
+        lastManualBarBandID = bandID
     }
 
     func refreshBarNumber(for bandID: UUID) {
@@ -2080,7 +2188,10 @@ final class PartsmithDocument: ReferenceFileDocument, ObservableObject {
                 guard let currentBand = self.band(withID: bandID) else { return }
                 guard currentBand.barNumberMode == .automatic else { return }
                 guard Self.matchesDetectionSnapshot(currentBand, snapshot: bandSnapshot) else { return }
-                let resolvedDetection = detection ?? self.inferredBarNumberFromNearbyBands(for: currentBand)
+                let manual = self.manualBarNumberInSystem(of: currentBand)
+                let resolvedDetection = manual.map {
+                    BarNumberDetector.Detection(value: $0, confidence: 0.9, method: .nearbyBand)
+                } ?? detection ?? self.inferredBarNumberFromNearbyBands(for: currentBand)
                 self.applyAutomaticBarNumberDetection(resolvedDetection, toSystemContaining: currentBand)
             }
         }
@@ -2189,6 +2300,8 @@ final class PartsmithDocument: ReferenceFileDocument, ObservableObject {
                 var copy = band
                 copy.id = UUID()
                 copy.pageIndex = destinationPageIndex
+                copy.staffCenterFraction = nil
+                copy.sourceSystemIndex = nil
                 copy.restReplacement = nil
                 copy.createdAt = copyStartDate.addingTimeInterval(Double(copyIndex) * 0.001)
                 copy.barNumberMode = .automatic
@@ -2336,26 +2449,32 @@ final class PartsmithDocument: ReferenceFileDocument, ObservableObject {
     }
 
     private func scoreSystemBands(containing band: BandModel) -> [BandModel] {
+        if let system = band.scoreSystemIndex {
+            return project.bands.filter { $0.pageIndex == band.pageIndex && $0.scoreSystemIndex == system }
+        }
         let pageBands = project.bands(on: band.pageIndex)
-        guard let seedIndex = pageBands.firstIndex(where: { $0.id == band.id }) else { return [band] }
-
-        var lowerBound = seedIndex
-        while lowerBound > 0, likelySharesScoreSystem(pageBands[lowerBound], pageBands[lowerBound - 1]) {
-            lowerBound -= 1
+        // Partition unindexed crops from the top so the same group is found
+        // whichever staff is selected, even when neighboring systems touch.
+        var group = [BandModel]()
+        var parts = Set<UUID>()
+        for next in pageBands {
+            if let previous = group.last, next.scoreSystemIndex != nil || parts.contains(next.partID)
+                || !likelySharesScoreSystem(previous, next) {
+                if group.contains(where: { $0.id == band.id }) { return group }
+                group.removeAll(keepingCapacity: true)
+                parts.removeAll(keepingCapacity: true)
+            }
+            guard next.scoreSystemIndex == nil else { continue }
+            group.append(next)
+            parts.insert(next.partID)
         }
-
-        var upperBound = seedIndex
-        while upperBound + 1 < pageBands.count, likelySharesScoreSystem(pageBands[upperBound], pageBands[upperBound + 1]) {
-            upperBound += 1
-        }
-
-        return Array(pageBands[lowerBound...upperBound])
+        return group.contains(where: { $0.id == band.id }) ? group : [band]
     }
 
     private func inferredBarNumberFromNearbyBands(for band: BandModel) -> BarNumberDetector.Detection? {
         let candidateBands = scoreSystemBands(containing: band)
             .filter { otherBand in
-                otherBand.id != band.id && otherBand.displayedBarNumber != nil
+                otherBand.id != band.id && !otherBand.excluded && otherBand.displayedBarNumber != nil
             }
             .sorted { lhs, rhs in
                 let lhsPriority = barNumberInferencePriority(for: lhs)

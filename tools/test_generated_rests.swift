@@ -398,15 +398,43 @@ import PDFKit
         let out = URL(fileURLWithPath: ".build/generated-rest-review/mozart-page17")
         try PartPDFExporter.exportAll(document: document, to: out)
         for part in document.project.parts {
-            let layout = try PartLayoutEngine.makePlan(project: document.project,
-                pageBoundsProvider: { document.pdfDocument?.page(at: $0)?.bounds(for: .mediaBox) }, partID: part.id)
-            check(layout.pages.flatMap(\.placements).count == 3, "\(part.name) retains three systems in correct order")
-            check(layout.pages.flatMap(\.placements).compactMap(\.generatedRest).map(\.sourceSystemIndex)
-                  == (part.name == "Piano" ? [] : names.prefix(4).contains(part.name) ? [0, 1] : [1]),
-                  "\(part.name) generated silence remains at its reviewed source system")
-            let pdf = PDFDocument(url: out.appendingPathComponent(part.name.replacingOccurrences(of: "/", with: "-") + ".pdf"))
-            check(["144", "150", "153"].allSatisfy { (pdf?.string ?? "").contains($0) },
-                  "\(part.name) PDF contains every reviewed system start")
+            let wind = names.prefix(4).contains(part.name)
+            let piano = part.name == "Piano"
+            let originals = document.project.sortedBands(for: part.id)
+            func verify(_ project: ProjectData, pdf: PDFDocument?, joined: Bool) throws {
+                let layout = try PartLayoutEngine.makePlan(project: project,
+                    pageBoundsProvider: { document.pdfDocument?.page(at: $0)?.bounds(for: .mediaBox) }, partID: part.id)
+                let rows = layout.pages.flatMap(\.placements)
+                let generated = rows.compactMap(\.generatedRest)
+                let starts = joined ? [144, 153] : [144, 150, 153]
+                let counts = piano ? [] : wind ? (joined ? [9] : [6, 3]) : [3]
+                check(rows.count == starts.count && rows.flatMap(\.sourceBandIDs) == originals.map(\.id),
+                      "\(part.name) retains all three source systems in order")
+                check(rows.compactMap { row in originals.first { $0.id == row.bandID }?.displayedBarNumber } == starts,
+                      "\(part.name) labels each output row with its first source measure")
+                check(generated.map(\.barCount) == counts && generated.map(\.sourceSystemIndex)
+                      == (piano ? [] : wind ? (joined ? [0] : [0, 1]) : [1]),
+                      "\(part.name) shows the intended counted rests at the reviewed source systems")
+                check(generated.compactMap(\.startBarNumber) == (piano ? [] : wind ? (joined ? [144] : [144, 150]) : [150])
+                      && (piano || generated.last?.endBarNumber == 152),
+                      "\(part.name) counts through bar 152 before the tutti at 153")
+                // PDFKit includes text from the clipped source score. The
+                // placement checks above establish which labels are visible.
+                let words = (pdf?.string ?? "").components(separatedBy: .whitespacesAndNewlines)
+                check(starts.allSatisfy { words.contains(String($0)) },
+                      "\(part.name) PDF contains every output row's first bar")
+                check(counts.allSatisfy { words.contains(String($0)) },
+                      "\(part.name) PDF contains its expected multi-bar counts")
+            }
+            let url = out.appendingPathComponent(part.name.replacingOccurrences(of: "/", with: "-") + ".pdf")
+            try verify(document.project, pdf: PDFDocument(url: url), joined: wind)
+            if wind {
+                var separated = document.project
+                let index = separated.bands.firstIndex { $0.id == originals[1].id }!
+                separated.bands[index].generatedRest?.joinWithPrevious = false
+                let data = try PartPDFExporter.pdfData(for: part.id, project: separated, sourcePDFData: source)
+                try verify(separated, pdf: PDFDocument(data: data), joined: false)
+            }
         }
         struct Envelope: Encodable { var project: ProjectData }
         let package = out.appendingPathComponent("Mozart K488 source page17 excerpt.partsmithproject")

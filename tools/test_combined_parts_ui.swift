@@ -64,6 +64,126 @@ import SwiftUI
         return field
     }
 
+    static func selectSegment(_ option: String, in title: String, on host: NSView) {
+        guard let cell = find(host, title) as? NSSegmentedCell,
+              let picker = cell.controlView as? NSSegmentedControl, let action = picker.action,
+              let index = (0..<picker.segmentCount).first(where: { picker.label(forSegment: $0) == option })
+        else { fatalError("Missing \(title) segment for \(option)") }
+        picker.selectedSegment = index
+        precondition(picker.sendAction(action, to: picker.target))
+        pump()
+    }
+
+    static func testSystemBarNumbers(_ window: NSWindow, fixture: ProjectData, source: Data) {
+        // The tracked Ave predates Auto Extract's page-local system IDs.
+        var project = fixture
+        let count = project.parts.count
+        for index in project.bands.indices {
+            let page = project.bands[index].pageIndex
+            let first = project.bands.firstIndex { $0.pageIndex == page }!
+            project.bands[index].sourceSystemIndex = (index - first) / count
+        }
+        project.bands[2].generatedRest = BandGeneratedRest(barCount: 5, sourceSystemIndex: 0)
+        project.bands[3].excluded = true
+        let document = PartsmithDocument(project: project, sourcePDFData: source)
+        let inspector = NSHostingView(rootView: InspectorView(document: document))
+        inspector.sizingOptions = []
+        window.contentView = inspector
+
+        func selectManual(_ band: BandModel) -> NSObject {
+            document.selectBand(band.id)
+            pump()
+            selectSegment("Manual", in: "Bar Number Mode", on: inspector)
+            guard let field = controls(inspector, role: "AXTextField").first(where: {
+                value($0, "accessibilityPlaceholderValue") as? String == "Bar number"
+            }) else { fatalError("Missing manual bar number field") }
+            return field
+        }
+
+        setText(selectManual(project.bands[0]), "13")
+        pump()
+        check(document.selectedBand?.displayedBarNumber == 13, "Manual entry sets the first instrument to bar 13")
+        let peer = selectManual(project.bands[1])
+        check(value(peer, "accessibilityValue") as? String == "13" && document.selectedBand?.displayedBarNumber == 13,
+              "Manual prefills bar 13 for another instrument in this system")
+        check(document.project.bands[2...].elementsEqual(project.bands[2...]), "Prefill leaves other bands unchanged")
+        press(find(inspector, "Apply to Whole System"))
+        pump()
+        let bands = document.project.bands
+        check(bands.prefix(count).filter { !$0.excluded }.allSatisfy {
+            $0.barNumberMode == .manual && $0.displayedBarNumber == 13
+        } && bands[2].generatedRest?.startBarNumber == 13, "Apply updates all included instruments and generated rests")
+        check(bands[3] == project.bands[3] && bands.dropFirst(count).elementsEqual(project.bands.dropFirst(count)),
+              "Excluded bands, other systems and later pages keep their original values")
+        testBarReview(document, inspector: inspector)
+    }
+
+    static func testBarReview(_ document: PartsmithDocument, inspector: NSView) {
+        let before = document.project.bands
+        let selected = before[1].partID
+        let otherParts = before.filter { $0.partID != selected }
+        let setManual = "Set All Bar Numbers to Manual"
+        let review = "Review Bar Numbers…"
+
+        func firstBar(_ title: String) -> NSObject {
+            let fields = controls(inspector, role: "AXTextField")
+            guard let field = fields.first(where: { label($0) == title }) else {
+                fatalError("Missing first-bar field for \(title). Available labels: \(fields.map(label))")
+            }
+            return field
+        }
+
+        press(find(inspector, review))
+        pump()
+        press(find(inspector, setManual))
+        pump()
+        let rows = document.project.bands.filter { $0.partID == selected }
+        check(rows.allSatisfy { $0.barNumberMode == .manual } &&
+              document.project.bands.filter { $0.partID != selected } == otherParts,
+              "The default review sets only the selected instrument to Manual on every page")
+        check(rows.first?.displayedBarNumber == 13 && rows.dropFirst().allSatisfy { $0.barNumberValue == nil },
+              "Manual preserves the known start and leaves unknown numbers blank")
+        guard let window = inspector.window,
+              let pageOne = (firstBar("Page 1 · System 2") as? NSCell)?.controlView as? NSTextField,
+              window.makeFirstResponder(pageOne) else { fatalError("Could not focus the last row on page 1") }
+        pump()
+        window.firstResponder?.insertTab(nil)
+        pump()
+        check(document.currentPageIndex == 1 && document.selectedBandID == rows[2].id,
+              "Tab advances to the first system on page 2 and reveals its source")
+        let nextPage = firstBar("Page 2 · System 1")
+        check(value(nextPage, "accessibilityValue") as? String == "",
+              "A blank first-bar field is available on the next page")
+        setText(nextPage, "27")
+        pump()
+        check(document.band(withID: rows[2].id)?.displayedBarNumber == 27 &&
+              document.project.bands.filter { $0.partID != selected } == otherParts,
+              "Typing a valid number immediately updates just the selected instrument on page 2")
+        window.firstResponder?.insertNewline(nil)
+        pump()
+        check(document.currentPageIndex == 1 && document.selectedBandID == rows[3].id,
+              "Return advances to the second system on page 2")
+
+        selectSegment("All Parts", in: "Review scope", on: inspector)
+        check(value(firstBar("Page 2 · System 1"), "accessibilityPlaceholderValue") as? String == "Mixed",
+              "All Parts identifies differing numbers without changing them")
+        press(find(inspector, setManual))
+        pump()
+        check(document.project.bands.filter { !$0.excluded }.allSatisfy { $0.barNumberMode == .manual } &&
+              document.project.bands[3] == before[3],
+              "All Parts enables Manual across all pages and skips excluded bands")
+        setText(firstBar("Page 1 · System 1"), "15")
+        pump()
+        let system = document.project.bands.filter { $0.pageIndex == 0 && $0.sourceSystemIndex == 0 && !$0.excluded }
+        check(system.allSatisfy { $0.displayedBarNumber == 15 } && system[2].generatedRest?.startBarNumber == 15 &&
+              document.project.bands[3] == before[3] && document.band(withID: rows[2].id)?.displayedBarNumber == 27,
+              "A global edit updates the current system and its generated rest without affecting page 2")
+        press(find(inspector, "Done"))
+        pump()
+        check(find(inspector, review) != nil && find(inspector, "Review scope") == nil,
+              "Done returns to the Inspector")
+    }
+
     static func main() throws {
         setbuf(stdout, nil)
         _ = NSApplication.shared
@@ -131,5 +251,29 @@ import SwiftUI
         check(document.project.parts == fixture.parts && document.project.bands == fixture.bands &&
               document.project.combinedParts.count == 3 && document.project.combinedParts.dropLast().elementsEqual(existing),
               "Editing preserves the original parts, crops and other combined outputs")
+        let inspector = NSHostingView(rootView: InspectorView(document: document))
+        window.setContentSize(NSSize(width: 360, height: 800))
+        inspector.sizingOptions = []
+        window.contentView = inspector
+        pump()
+        check(document.selectedCombination?.showInstrumentNames == false &&
+              document.selectedPart?.layoutSettings.showPartNameLabel == false,
+              "Both added names start off")
+        press(find(inspector, "Show Names Beside Staves"))
+        pump()
+        check(document.selectedCombination?.showInstrumentNames == true &&
+              document.selectedPart?.layoutSettings.showPartNameLabel == false,
+              "The Inspector can enable staff labels alone")
+        press(find(inspector, "Show Combined Name in Header"))
+        pump()
+        check(document.selectedPart?.layoutSettings.showPartNameLabel == true &&
+              document.project.projectSettings == fixture.projectSettings,
+              "The combined header setting leaves individual parts alone")
+        document.selectPart(ids[0])
+        pump()
+        check(find(inspector, "Show Part Name In Header") != nil &&
+              find(inspector, "Show Names Beside Staves") == nil,
+              "Individual parts still have their original header control")
+        testSystemBarNumbers(window, fixture: fixture, source: source)
     }
 }

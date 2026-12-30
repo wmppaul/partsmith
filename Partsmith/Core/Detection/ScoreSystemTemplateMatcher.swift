@@ -227,7 +227,9 @@ enum ScoreSystemTemplateMatcher {
         // This catches stale/altered inventories, not every possible failure of
         // the staff detector itself; every match still requires user acceptance.
         let fresh = StaffBandDetector.detect(in: image, isCancelled: isCancelled)
-        let observed = page.staves.sorted { $0.staffLineFractions[0] < $1.staffLineFractions[0] }
+        // Validate the original inventory, including deliberately greyed rows.
+        // Only the retained staves below can become matching-system candidates.
+        let observed = page.detectedStaves.sorted { ($0.staffLineFractions.first ?? -1) < ($1.staffLineFractions.first ?? -1) }
         let measured = fresh.candidates.sorted { $0.staffLineFractions[0] < $1.staffLineFractions[0] }
         guard measured.count == observed.count,
               zip(measured, observed).allSatisfy({ current, previous in
@@ -288,6 +290,10 @@ enum ScoreSystemTemplateMatcher {
         var groups: [[StaffFeature]] = [[staves[0]]]
         for i in 1..<staves.count {
             if isCancelled() { return nil }
+            if page.crossesKeepOut([staves[i - 1].id, staves[i].id]) {
+                groups.append([staves[i]])
+                continue
+            }
             let observedConnection = connection(staves[i - 1], staves[i], raster: raster, slope: slope)
             switch observedConnection {
             case .connected: groups[groups.count - 1].append(staves[i])
